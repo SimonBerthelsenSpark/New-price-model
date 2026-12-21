@@ -213,7 +213,7 @@ function viewLogin() {
     catch (e) { $("#lerr").textContent = "Login fejlede: " + (e.code || e.message); }
   };
   $("#login").onclick = doLogin;
-  $("#pw").onkeydown = (e) => e.key === "Enter" && doLogin();
+  $("#pw").onkeydown = (e) => { if (e.key === "Enter") doLogin(); };
   $("#reset").onclick = async () => {
     try { await sendPasswordResetEmail(auth, val("#em").trim()); toast("Mail til nulstilling er sendt"); }
     catch (e) { $("#lerr").textContent = e.code || e.message; }
