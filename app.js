@@ -1,0 +1,647 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { DEFAULT_METAPROMPT, DEFAULT_CRITERIA, DEFAULT_THRESHOLDS, DEFAULT_PRICES } from "./defaults.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDmF_s1GLJipHQSmjKus7OpoFDHmz0ZeEI",
+  authDomain: "new-price-model.firebaseapp.com",
+  projectId: "new-price-model",
+  storageBucket: "new-price-model.firebasestorage.app",
+  messagingSenderId: "515127620412",
+  appId: "1:515127620412:web:9e5da9def0c5f276976439",
+  measurementId: "G-946M96J1T2",
+};
+
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+const db = getFirestore(fb);
+
+const main = document.getElementById("main");
+const nav = document.getElementById("nav");
+const LV = { S: 1, M: 2, L: 3 };
+
+let user = null;
+let settings = null;
+let cache = { project: null, sections: [], section: null };
+
+// ---------- helpers ----------
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = (n) => new Intl.NumberFormat("da-DK", { style: "currency", currency: "DKK", maximumFractionDigits: 0 }).format(n || 0);
+const fmtDate = (ts) => (ts?.toDate ? ts.toDate().toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" }) : "–");
+const $ = (sel) => main.querySelector(sel);
+const val = (sel) => $(sel)?.value ?? "";
+const num = (v) => Number(String(v).replace(/\./g, "").replace(",", ".")) || 0;
+
+function toast(msg, kind = "ok") {
+  const t = document.createElement("div");
+  t.className = `toast ${kind}`;
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+function go(hash) { location.hash = hash; }
+
+// ---------- settings ----------
+async function loadSettings() {
+  const snap = await getDoc(doc(db, "settings", "global"));
+  const d = snap.exists() ? snap.data() : {};
+  settings = {
+    metaprompt: d.metaprompt ?? DEFAULT_METAPROMPT,
+    criteria: d.criteria?.length ? d.criteria : structuredClone(DEFAULT_CRITERIA),
+    thresholds: { ...DEFAULT_THRESHOLDS, ...(d.thresholds || {}) },
+    defaultPrices: { ...DEFAULT_PRICES, ...(d.defaultPrices || {}) },
+  };
+}
+
+async function saveSettings() {
+  await setDoc(doc(db, "settings", "global"), { ...settings, updatedAt: serverTimestamp() });
+}
+
+// ---------- sizing ----------
+function calcStory(story) {
+  const crit = Object.fromEntries(settings.criteria.filter((c) => c.active !== false).map((c) => [c.id, c]));
+  const t = settings.thresholds;
+  let pts = 0, lCount = 0;
+  const rows = [];
+  for (const m of story.criteria || []) {
+    const c = crit[m.id];
+    if (!c) continue;
+    const lv = LV[m.level] || 1;
+    const p = lv * (Number(c.weight) || 1);
+    pts += p;
+    if (m.level === "L") lCount++;
+    rows.push({ ...m, c, p });
+  }
+  let size = pts <= t.sMax ? "S" : pts <= t.mMax ? "M" : "L";
+  const why = [`${pts} point (S ≤ ${t.sMax}, M ≤ ${t.mMax})`];
+  if (t.minMIfAnyL && lCount >= 1 && size === "S") { size = "M"; why.push("hævet til M: mindst ét kriterie på L-niveau"); }
+  if (t.lCountForL && lCount >= t.lCountForL && size !== "L") { size = "L"; why.push(`hævet til L: ${lCount} kriterier på L-niveau`); }
+  const effective = story.sizeOverride || size;
+  return { pts, size, effective, rows, why, split: pts > t.splitAbove, overridden: !!story.sizeOverride };
+}
+
+function sectionTotals(section, prices) {
+  const res = { S: 0, M: 0, L: 0, count: 0, price: 0 };
+  for (const s of section.result?.stories || []) {
+    const k = calcStory(s).effective;
+    res[k]++; res.count++; res.price += Number(prices?.[k]) || 0;
+  }
+  return res;
+}
+
+// ---------- prompt ----------
+function buildSystemPrompt(project) {
+  const crit = settings.criteria.filter((c) => c.active !== false);
+  const table = crit.map((c) => `${c.id} | ${c.category} – ${c.name} | S: ${c.S} | M: ${c.M} | L: ${c.L}`).join("\n");
+  const meta = [
+    `Projekt: ${project.name || ""}`,
+    project.customer && `Kunde: ${project.customer}`,
+    project.industry && `Branche: ${project.industry}`,
+    project.bcVersion && `BC-version/miljø: ${project.bcVersion}`,
+    project.modules && `Moduler/apps i brug: ${project.modules}`,
+    project.description && `Beskrivelse: ${project.description}`,
+  ].filter(Boolean).join("\n");
+
+  return `${settings.metaprompt}
+
+${project.projectPrompt ? `PROJEKTSPECIFIKT OPDRAG:\n${project.projectPrompt}\n` : ""}
+PROJEKTETS METADATA:
+${meta}
+
+VURDERINGSKRITERIER (brug kun disse id'er):
+${table}
+
+For hver story: vælg de kriterier, der er relevante (typisk 2–8), og angiv niveau S, M eller L ud fra beskrivelserne ovenfor, med en kort begrundelse. Vurder altid C25 (dækning i standard) og C29 (kravklarhed). Medtag ikke kriterier, der ikke er relevante. Du skal IKKE selv angive en samlet størrelse – den beregnes ud fra kriterierne.
+
+SVAR UDELUKKENDE MED GYLDIG JSON (ingen markdown, ingen tekst udenom) i dette format:
+{
+  "summary": "2–4 sætninger om afsnittet og den samlede løsning",
+  "stories": [
+    {
+      "title": "Kort titel",
+      "asA": "rolle",
+      "iWant": "hvad",
+      "soThat": "hvorfor",
+      "acceptanceCriteria": ["..."],
+      "bcFit": "Standard | Konfiguration | Tilpasning | Ny udvikling",
+      "bcStandard": "Hvad standard BC dækker, og hvad der mangler",
+      "objects": ["Table ext. 18 Customer", "..."],
+      "criteria": [{ "id": "C25", "level": "S", "note": "kort begrundelse" }],
+      "reason": "Samlet begrundelse for omfanget",
+      "assumptions": ["..."]
+    }
+  ],
+  "openQuestions": ["Spørgsmål til kunden"]
+}`;
+}
+
+function parseJson(txt) {
+  let t = txt.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a < 0 || b < 0) throw new Error("Svaret indeholdt ikke JSON");
+  return JSON.parse(t.slice(a, b + 1));
+}
+
+async function runAnalysis(system, userText, onProgress) {
+  const token = await user.getIdToken();
+  const res = await fetch("/api/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ system, user: userText }),
+  });
+  if (!res.ok || !res.body) throw new Error(`Analyse fejlede (${res.status}): ${await res.text()}`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let out = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    out += dec.decode(value, { stream: true });
+    onProgress?.(out);
+  }
+  const errIdx = out.indexOf("\n[[ERROR]]");
+  if (errIdx >= 0) throw new Error(out.slice(errIdx + 10));
+  return { raw: out, model: res.headers.get("x-llm-model") || "" };
+}
+
+// ---------- PDF ----------
+let pdfjs = null;
+async function readPdf(file, from, to) {
+  if (!pdfjs) {
+    pdfjs = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.min.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.worker.min.mjs";
+  }
+  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+  const start = Math.max(1, from || 1), end = Math.min(pdf.numPages, to || pdf.numPages);
+  const parts = [];
+  for (let p = start; p <= end; p++) {
+    const page = await pdf.getPage(p);
+    const tc = await page.getTextContent();
+    let line = "";
+    for (const it of tc.items) { line += it.str; line += it.hasEOL ? "\n" : " "; }
+    parts.push(`--- Side ${p} ---\n${line.replace(/[ \t]+\n/g, "\n").trim()}`);
+  }
+  return { text: parts.join("\n\n"), pages: pdf.numPages, range: `${start}-${end}` };
+}
+
+// ---------- views ----------
+function renderNav() {
+  if (!user) { nav.innerHTML = ""; return; }
+  const h = location.hash || "#/";
+  nav.innerHTML = `
+    <a href="#/" class="${h === "#/" || h.startsWith("#/p/") ? "on" : ""}">Projekter</a>
+    <a href="#/setup" class="${h === "#/setup" ? "on" : ""}">Opsætning</a>
+    <span class="who">${esc(user.email)}</span>
+    <button class="ghost sm" id="logout">Log ud</button>`;
+  nav.querySelector("#logout").onclick = () => signOut(auth);
+}
+
+function viewLogin() {
+  main.innerHTML = `
+  <div class="login card">
+    <h1>BC Estimering</h1>
+    <p class="muted">Log ind med den bruger, der er oprettet i Firebase.</p>
+    <label>E-mail<input id="em" type="email" autocomplete="username"></label>
+    <label>Adgangskode<input id="pw" type="password" autocomplete="current-password"></label>
+    <div class="row"><button id="login">Log ind</button><button class="ghost" id="reset">Glemt adgangskode</button></div>
+    <p class="err" id="lerr"></p>
+  </div>`;
+  const doLogin = async () => {
+    try { await signInWithEmailAndPassword(auth, val("#em").trim(), val("#pw")); }
+    catch (e) { $("#lerr").textContent = "Login fejlede: " + (e.code || e.message); }
+  };
+  $("#login").onclick = doLogin;
+  $("#pw").onkeydown = (e) => e.key === "Enter" && doLogin();
+  $("#reset").onclick = async () => {
+    try { await sendPasswordResetEmail(auth, val("#em").trim()); toast("Mail til nulstilling er sendt"); }
+    catch (e) { $("#lerr").textContent = e.code || e.message; }
+  };
+}
+
+async function viewProjects() {
+  main.innerHTML = `<p class="muted">Henter projekter…</p>`;
+  const snap = await getDocs(query(collection(db, "projects"), orderBy("updatedAt", "desc")));
+  const projects = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  main.innerHTML = `
+  <div class="head"><h1>Projekter</h1><button id="newp">+ Nyt projekt</button></div>
+  ${projects.length ? `
+  <table class="list">
+    <thead><tr><th>Projekt</th><th>Kunde</th><th>Priser S / M / L</th><th class="r">Afsnit</th><th class="r">Samlet pris</th><th>Opdateret</th></tr></thead>
+    <tbody>${projects.map((p) => `
+      <tr data-go="#/p/${p.id}">
+        <td><b>${esc(p.name)}</b></td><td>${esc(p.customer)}</td>
+        <td>${money(p.prices?.S)} / ${money(p.prices?.M)} / ${money(p.prices?.L)}</td>
+        <td class="r">${p.sectionCount ?? 0}</td><td class="r">${money(p.totalPrice)}</td><td>${fmtDate(p.updatedAt)}</td>
+      </tr>`).join("")}</tbody>
+  </table>` : `<div class="empty card">Ingen projekter endnu. Opret det første for at komme i gang.</div>`}`;
+  main.querySelectorAll("tr[data-go]").forEach((tr) => (tr.onclick = () => go(tr.dataset.go)));
+  $("#newp").onclick = async () => {
+    const name = prompt("Navn på projektet");
+    if (!name) return;
+    const ref = await addDoc(collection(db, "projects"), {
+      name, customer: "", industry: "", bcVersion: "BC SaaS (nyeste)", modules: "", description: "", projectPrompt: "",
+      prices: { ...settings.defaultPrices }, sectionCount: 0, totalPrice: 0,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    });
+    go(`#/p/${ref.id}`);
+  };
+}
+
+async function loadProject(pid) {
+  const snap = await getDoc(doc(db, "projects", pid));
+  if (!snap.exists()) throw new Error("Projektet findes ikke");
+  cache.project = { id: pid, ...snap.data() };
+  const ss = await getDocs(query(collection(db, "projects", pid, "sections"), orderBy("createdAt", "asc")));
+  cache.sections = ss.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+async function updateProjectTotals() {
+  const p = cache.project;
+  const total = cache.sections.reduce((a, s) => a + sectionTotals(s, p.prices).price, 0);
+  await updateDoc(doc(db, "projects", p.id), { sectionCount: cache.sections.length, totalPrice: total, updatedAt: serverTimestamp() });
+  p.totalPrice = total;
+}
+
+async function viewProject(pid) {
+  main.innerHTML = `<p class="muted">Henter projekt…</p>`;
+  await loadProject(pid);
+  const p = cache.project;
+  const rows = cache.sections.map((s) => ({ s, t: sectionTotals(s, p.prices) }));
+  const sum = rows.reduce((a, { t }) => ({ S: a.S + t.S, M: a.M + t.M, L: a.L + t.L, count: a.count + t.count, price: a.price + t.price }), { S: 0, M: 0, L: 0, count: 0, price: 0 });
+
+  main.innerHTML = `
+  <div class="crumbs"><a href="#/">Projekter</a> › ${esc(p.name)}</div>
+  <div class="head"><h1>${esc(p.name)}</h1>
+    <div class="row"><button class="ghost" id="csv">Eksportér CSV</button><button class="ghost danger" id="delp">Slet projekt</button></div></div>
+
+  <div class="kpis">
+    <div class="kpi"><span>Afsnit</span><b>${cache.sections.length}</b></div>
+    <div class="kpi"><span>User stories</span><b>${sum.count}</b></div>
+    <div class="kpi"><span>S / M / L</span><b>${sum.S} / ${sum.M} / ${sum.L}</b></div>
+    <div class="kpi accent"><span>Samlet pris</span><b>${money(sum.price)}</b></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Afsnit</h2>
+      ${rows.length ? `<table class="list">
+        <thead><tr><th>Afsnit</th><th class="r">Stories</th><th class="r">S/M/L</th><th class="r">Pris</th><th>Status</th></tr></thead>
+        <tbody>${rows.map(({ s, t }) => `
+          <tr data-go="#/p/${p.id}/s/${s.id}"><td><b>${esc(s.title)}</b><div class="muted xs">${s.sourceType === "pdf" ? "PDF: " + esc(s.fileName) : "Indsat tekst"}</div></td>
+          <td class="r">${t.count}</td><td class="r">${t.S}/${t.M}/${t.L}</td><td class="r">${money(t.price)}</td>
+          <td>${s.result ? `<span class="pill ok">Analyseret</span>` : `<span class="pill">Kladde</span>`}</td></tr>`).join("")}</tbody>
+      </table>` : `<p class="muted">Ingen afsnit endnu.</p>`}
+      <div class="row mt"><button id="news">+ Nyt afsnit</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Priser for projektet</h2>
+      <div class="prices">
+        ${["S", "M", "L"].map((k) => `<label><span class="size ${k}">${k}</span><input id="pr${k}" inputmode="numeric" value="${p.prices?.[k] ?? 0}"> kr.</label>`).join("")}
+      </div>
+      <h2 class="mt">Projektets metadata</h2>
+      <label>Navn<input id="pname" value="${esc(p.name)}"></label>
+      <label>Kunde<input id="pcust" value="${esc(p.customer)}"></label>
+      <div class="grid2 tight">
+        <label>Branche<input id="pind" value="${esc(p.industry)}"></label>
+        <label>BC-version / miljø<input id="pver" value="${esc(p.bcVersion)}"></label>
+      </div>
+      <label>Moduler / apps i brug<input id="pmod" value="${esc(p.modules)}" placeholder="fx Finans, Salg, Lager, Continia Document Capture"></label>
+      <label>Beskrivelse<textarea id="pdesc" rows="3">${esc(p.description)}</textarea></label>
+      <label>Projektspecifikt opdrag (lægges oven i metaprompten)<textarea id="pprompt" rows="4" placeholder="fx Kunden ønsker minimal tilpasning. Brug Continia til dokumentflow.">${esc(p.projectPrompt)}</textarea></label>
+      <button id="savep">Gem projekt</button>
+    </div>
+  </div>`;
+
+  main.querySelectorAll("tr[data-go]").forEach((tr) => (tr.onclick = () => go(tr.dataset.go)));
+  $("#news").onclick = () => go(`#/p/${p.id}/new`);
+  $("#savep").onclick = async () => {
+    const data = {
+      name: val("#pname"), customer: val("#pcust"), industry: val("#pind"), bcVersion: val("#pver"),
+      modules: val("#pmod"), description: val("#pdesc"), projectPrompt: val("#pprompt"),
+      prices: { S: num(val("#prS")), M: num(val("#prM")), L: num(val("#prL")) },
+    };
+    Object.assign(p, data);
+    await updateDoc(doc(db, "projects", p.id), { ...data, updatedAt: serverTimestamp() });
+    await updateProjectTotals();
+    toast("Projekt gemt – priser genberegnet");
+    viewProject(p.id);
+  };
+  $("#delp").onclick = async () => {
+    if (!confirm(`Slet projektet "${p.name}" og alle dets afsnit? Det kan ikke fortrydes.`)) return;
+    for (const s of cache.sections) await deleteDoc(doc(db, "projects", p.id, "sections", s.id));
+    await deleteDoc(doc(db, "projects", p.id));
+    go("#/");
+  };
+  $("#csv").onclick = () => exportCsv(p, cache.sections);
+}
+
+function exportCsv(p, sections) {
+  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "BC standard", "Objekter", "Point", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse"];
+  const lines = [head];
+  for (const s of sections) for (const st of s.result?.stories || []) {
+    const c = calcStory(st);
+    lines.push([s.title, st.title, st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join(" • "), st.bcFit, st.bcStandard,
+      (st.objects || []).join(", "), c.pts, c.size, c.effective, p.prices?.[c.effective] ?? 0, st.reason]);
+  }
+  const csv = "\ufeff" + lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `${p.name.replace(/[^\wæøåÆØÅ -]/g, "")} - user stories.csv`;
+  a.click();
+}
+
+async function viewSection(pid, sid) {
+  main.innerHTML = `<p class="muted">Henter afsnit…</p>`;
+  if (cache.project?.id !== pid) await loadProject(pid);
+  const p = cache.project;
+  let s = sid ? cache.sections.find((x) => x.id === sid) : null;
+  if (sid && !s) {
+    const snap = await getDoc(doc(db, "projects", pid, "sections", sid));
+    if (!snap.exists()) { main.innerHTML = `<p>Afsnittet findes ikke.</p>`; return; }
+    s = { id: sid, ...snap.data() };
+  }
+  if (!s) s = { title: "", sourceType: "paste", text: "", fileName: "" };
+  cache.section = s;
+  const hasResult = !!s.result;
+
+  main.innerHTML = `
+  <div class="crumbs"><a href="#/">Projekter</a> › <a href="#/p/${p.id}">${esc(p.name)}</a> › ${esc(s.title || "Nyt afsnit")}</div>
+  <div class="head"><h1>${esc(s.title || "Nyt afsnit")}</h1>
+    ${s.id ? `<button class="ghost danger" id="dels">Slet afsnit</button>` : ""}</div>
+
+  <details class="card" ${hasResult ? "" : "open"} id="inputbox">
+    <summary><h2>Input ${s.text ? `<span class="muted xs">(${s.text.length.toLocaleString("da-DK")} tegn)</span>` : ""}</h2></summary>
+    <label>Titel på afsnit<input id="stitle" value="${esc(s.title)}" placeholder="fx 4.2 Salgspriser og rabatter"></label>
+    <div class="pdfbox">
+      <label class="file">Upload PDF<input type="file" id="pdf" accept="application/pdf"></label>
+      <label class="inline">Fra side <input id="pfrom" type="number" min="1" class="xsinput"></label>
+      <label class="inline">til <input id="pto" type="number" min="1" class="xsinput"></label>
+      <span class="muted xs" id="pdfinfo">${s.sourceType === "pdf" ? `PDF: ${esc(s.fileName)} (sider ${esc(s.pages || "")})` : "…eller indsæt teksten direkte herunder"}</span>
+    </div>
+    <label>Tekst fra analysen<textarea id="stext" rows="14" placeholder="Indsæt afsnittet her">${esc(s.text)}</textarea></label>
+    <details class="sub"><summary>Vis den fulde prompt, der sendes</summary><pre class="prompt">${esc(buildSystemPrompt(p))}</pre></details>
+    <div class="row mt"><button class="ghost" id="saves">Gem afsnit</button><button id="analyze">${hasResult ? "Analysér igen" : "Analysér"}</button></div>
+    <div id="progress" class="progress hidden"></div>
+  </details>
+
+  <div id="results">${hasResult ? renderResults(p, s) : ""}</div>`;
+
+  let pdfFile = null;
+  $("#pdf").onchange = async (e) => {
+    pdfFile = e.target.files[0];
+    if (!pdfFile) return;
+    await loadPdfText();
+  };
+  const loadPdfText = async () => {
+    $("#pdfinfo").textContent = "Læser PDF…";
+    try {
+      const r = await readPdf(pdfFile, num(val("#pfrom")), num(val("#pto")));
+      $("#stext").value = r.text;
+      s.sourceType = "pdf"; s.fileName = pdfFile.name; s.pages = r.range;
+      if (!val("#stitle")) $("#stitle").value = pdfFile.name.replace(/\.pdf$/i, "");
+      $("#pdfinfo").textContent = `PDF: ${pdfFile.name} – sider ${r.range} af ${r.pages}. Ret gerne teksten til, før du analyserer.`;
+      if (!r.text.replace(/--- Side \d+ ---/g, "").trim()) toast("PDF'en ser ud til at være scannet (ingen tekst). Indsæt teksten manuelt.", "err");
+    } catch (err) { $("#pdfinfo").textContent = "Kunne ikke læse PDF: " + err.message; }
+  };
+  $("#pfrom").onchange = $("#pto").onchange = () => pdfFile && loadPdfText();
+  $("#stext").oninput = () => { if (!pdfFile && s.sourceType !== "pdf") s.sourceType = "paste"; };
+
+  const saveSection = async () => {
+    s.title = val("#stitle").trim() || "Uden titel";
+    s.text = val("#stext");
+    const data = { title: s.title, text: s.text, sourceType: s.sourceType || "paste", fileName: s.fileName || "", pages: s.pages || "", updatedAt: serverTimestamp() };
+    if (s.id) await updateDoc(doc(db, "projects", pid, "sections", s.id), data);
+    else {
+      const ref = await addDoc(collection(db, "projects", pid, "sections"), { ...data, createdAt: serverTimestamp() });
+      s.id = ref.id; cache.sections.push(s);
+      history.replaceState(null, "", `#/p/${pid}/s/${s.id}`);
+    }
+    await updateProjectTotals();
+  };
+
+  $("#saves").onclick = async () => { await saveSection(); toast("Afsnit gemt"); };
+  if ($("#dels")) $("#dels").onclick = async () => {
+    if (!confirm("Slet dette afsnit og dets user stories?")) return;
+    await deleteDoc(doc(db, "projects", pid, "sections", s.id));
+    cache.sections = cache.sections.filter((x) => x.id !== s.id);
+    await updateProjectTotals();
+    go(`#/p/${pid}`);
+  };
+
+  $("#analyze").onclick = async () => {
+    const text = val("#stext").trim();
+    if (text.length < 40) return toast("Indsæt eller upload en tekst først", "err");
+    if (s.result && !confirm("Erstat den eksisterende nedbrydning (inkl. manuelle størrelser)?")) return;
+    const btn = $("#analyze"); btn.disabled = true;
+    const prog = $("#progress"); prog.classList.remove("hidden");
+    prog.innerHTML = `<div class="spin"></div><span>Sender til AI…</span>`;
+    try {
+      await saveSection();
+      const system = buildSystemPrompt(p);
+      const t0 = Date.now();
+      const { raw, model } = await runAnalysis(system, `AFSNIT: ${s.title}\n\n${text}`, (out) => {
+        const n = (out.match(/"title"\s*:/g) || []).length;
+        prog.innerHTML = `<div class="spin"></div><span>Analyserer… ${Math.round((Date.now() - t0) / 1000)} s · ${out.length.toLocaleString("da-DK")} tegn modtaget · ${n} stories indtil nu</span>`;
+      });
+      const result = parseJson(raw);
+      result.stories = (result.stories || []).map((st, i) => ({ ...st, id: `US${String(i + 1).padStart(2, "0")}`, sizeOverride: "" }));
+      s.result = result; s.model = model;
+      await updateDoc(doc(db, "projects", pid, "sections", s.id), { result, model, analyzedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      await updateProjectTotals();
+      toast(`${result.stories.length} user stories oprettet`);
+      viewSection(pid, s.id);
+    } catch (err) {
+      prog.innerHTML = `<span class="err">${esc(err.message)}</span>`;
+    } finally { btn.disabled = false; }
+  };
+
+  bindResults(pid, s);
+}
+
+function renderResults(p, s) {
+  const r = s.result;
+  const t = sectionTotals(s, p.prices);
+  return `
+  <div class="kpis">
+    <div class="kpi"><span>User stories</span><b>${t.count}</b></div>
+    ${["S", "M", "L"].map((k) => `<div class="kpi"><span><i class="size ${k}">${k}</i> × ${money(p.prices?.[k])}</span><b>${t[k]}</b></div>`).join("")}
+    <div class="kpi accent"><span>Pris for afsnittet</span><b>${money(t.price)}</b></div>
+  </div>
+  ${r.summary ? `<div class="card"><h2>Opsummering</h2><p>${esc(r.summary)}</p>${s.model ? `<p class="muted xs">Model: ${esc(s.model)} · analyseret ${fmtDate(s.analyzedAt)}</p>` : ""}</div>` : ""}
+  ${(r.stories || []).map((st, i) => renderStory(p, st, i)).join("")}
+  ${r.openQuestions?.length ? `<div class="card"><h2>Åbne spørgsmål til kunden</h2><ul>${r.openQuestions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}`;
+}
+
+function renderStory(p, st, i) {
+  const c = calcStory(st);
+  const fitCls = { "Standard": "ok", "Konfiguration": "ok", "Tilpasning": "warn", "Ny udvikling": "bad" }[st.bcFit] || "";
+  return `
+  <div class="card story">
+    <div class="shead">
+      <span class="size big ${c.effective}">${c.effective}</span>
+      <div class="stitle">
+        <div class="muted xs">${esc(st.id)} · ${c.pts} point${c.overridden ? ` · beregnet ${c.size}, manuelt sat til ${c.effective}` : ""}</div>
+        <h3>${esc(st.title)}</h3>
+      </div>
+      ${st.bcFit ? `<span class="pill ${fitCls}">${esc(st.bcFit)}</span>` : ""}
+      <div class="sprice">${money(p.prices?.[c.effective])}</div>
+    </div>
+    ${c.split ? `<div class="warnbox">Over ${settings.thresholds.splitAbove} point – overvej at dele denne story op.</div>` : ""}
+    <p class="us">Som <b>${esc(st.asA)}</b> vil jeg <b>${esc(st.iWant)}</b>, så <b>${esc(st.soThat)}</b>.</p>
+    <div class="grid2 tight">
+      <div>
+        <h4>Acceptkriterier</h4>
+        <ul>${(st.acceptanceCriteria || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+        <h4>Standard Business Central</h4>
+        <p>${esc(st.bcStandard)}</p>
+        ${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}
+      </div>
+      <div>
+        <h4>Årsag til størrelse</h4>
+        <table class="crit">
+          <thead><tr><th>Kriterie</th><th>Niv.</th><th class="r">Point</th></tr></thead>
+          <tbody>${c.rows.map((m) => `<tr><td><b>${esc(m.c.id)}</b> ${esc(m.c.name)}<div class="muted xs">${esc(m.note)}</div></td><td><i class="size ${esc(m.level)}">${esc(m.level)}</i></td><td class="r">${m.p}</td></tr>`).join("")}</tbody>
+          <tfoot><tr><td colspan="2">${esc(c.why.join(" · "))}</td><td class="r"><b>${c.pts}</b></td></tr></tfoot>
+        </table>
+        <p>${esc(st.reason)}</p>
+        ${st.assumptions?.length ? `<h4>Antagelser</h4><ul>${st.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      </div>
+    </div>
+    <div class="row sfoot">
+      <label class="inline">Størrelse
+        <select data-override="${i}">
+          <option value="">Automatisk (${c.size})</option>
+          ${["S", "M", "L"].map((k) => `<option ${st.sizeOverride === k ? "selected" : ""}>${k}</option>`).join("")}
+        </select></label>
+      <button class="ghost sm danger" data-delstory="${i}">Fjern story</button>
+    </div>
+  </div>`;
+}
+
+function bindResults(pid, s) {
+  const persist = async () => {
+    await updateDoc(doc(db, "projects", pid, "sections", s.id), { result: s.result, updatedAt: serverTimestamp() });
+    await updateProjectTotals();
+    $("#results").innerHTML = renderResults(cache.project, s);
+    bindResults(pid, s);
+  };
+  main.querySelectorAll("[data-override]").forEach((el) => (el.onchange = async () => {
+    s.result.stories[+el.dataset.override].sizeOverride = el.value;
+    await persist();
+  }));
+  main.querySelectorAll("[data-delstory]").forEach((el) => (el.onclick = async () => {
+    if (!confirm("Fjern denne user story?")) return;
+    s.result.stories.splice(+el.dataset.delstory, 1);
+    await persist();
+  }));
+}
+
+function viewSetup() {
+  const t = settings.thresholds;
+  main.innerHTML = `
+  <div class="head"><h1>Opsætning</h1><div class="row"><button class="ghost" id="reset">Nulstil til standard</button><button id="saveset">Gem opsætning</button></div></div>
+
+  <div class="card">
+    <h2>Metaprompt</h2>
+    <p class="muted">Det overordnede opdrag til AI'en. Projektets eget opdrag og metadata lægges oven i, og kriterietabellen og JSON-formatet tilføjes automatisk.</p>
+    <textarea id="meta" rows="14">${esc(settings.metaprompt)}</textarea>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Regler for S / M / L</h2>
+      <p class="muted">Point pr. kriterie = vægt × niveau (S = 1, M = 2, L = 3). Summen afgør størrelsen.</p>
+      <div class="grid2 tight">
+        <label>S hvis point ≤<input id="tS" type="number" value="${t.sMax}"></label>
+        <label>M hvis point ≤<input id="tM" type="number" value="${t.mMax}"></label>
+        <label>Altid L ved antal L-kriterier ≥<input id="tLc" type="number" value="${t.lCountForL}"></label>
+        <label>Anbefal opdeling over<input id="tSp" type="number" value="${t.splitAbove}"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="tAny" ${t.minMIfAnyL ? "checked" : ""}> Mindst M, hvis ét kriterie er på L-niveau</label>
+    </div>
+    <div class="card">
+      <h2>Standardpriser for nye projekter</h2>
+      <div class="prices">${["S", "M", "L"].map((k) => `<label><span class="size ${k}">${k}</span><input id="dp${k}" inputmode="numeric" value="${settings.defaultPrices[k]}"> kr.</label>`).join("")}</div>
+      <p class="muted xs">Hvert projekt har sine egne priser, som du sætter på projektsiden.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="head"><h2>Kriterier (${settings.criteria.length})</h2><button class="ghost sm" id="addc">+ Tilføj kriterie</button></div>
+    <div class="scroll">
+    <table class="setup">
+      <thead><tr><th>Id</th><th>Kategori</th><th>Kriterie</th><th>S – lille</th><th>M – mellem</th><th>L – stor</th><th>Vægt</th><th>Aktiv</th><th></th></tr></thead>
+      <tbody id="crows">${settings.criteria.map(critRow).join("")}</tbody>
+    </table>
+    </div>
+  </div>`;
+
+  const readCriteria = () => [...main.querySelectorAll("#crows tr")].map((tr) => {
+    const g = (k) => tr.querySelector(`[data-k="${k}"]`);
+    return { id: g("id").value.trim(), category: g("category").value, name: g("name").value, S: g("S").value, M: g("M").value, L: g("L").value,
+      weight: Math.min(3, Math.max(1, Number(g("weight").value) || 1)), active: g("active").checked };
+  }).filter((c) => c.id);
+
+  $("#addc").onclick = () => {
+    const n = Math.max(0, ...readCriteria().map((c) => Number(c.id.replace(/\D/g, "")) || 0)) + 1;
+    $("#crows").insertAdjacentHTML("beforeend", critRow({ id: `C${String(n).padStart(2, "0")}`, category: "", name: "", S: "", M: "", L: "", weight: 1, active: true }));
+  };
+  main.addEventListener("click", (e) => { if (e.target.matches("[data-delc]")) e.target.closest("tr").remove(); });
+
+  $("#saveset").onclick = async () => {
+    const crit = readCriteria();
+    const ids = crit.map((c) => c.id);
+    if (new Set(ids).size !== ids.length) return toast("Kriterie-id'er skal være unikke", "err");
+    settings.metaprompt = val("#meta");
+    settings.criteria = crit;
+    settings.thresholds = { sMax: num(val("#tS")), mMax: num(val("#tM")), lCountForL: num(val("#tLc")), splitAbove: num(val("#tSp")), minMIfAnyL: $("#tAny").checked };
+    settings.defaultPrices = { S: num(val("#dpS")), M: num(val("#dpM")), L: num(val("#dpL")) };
+    await saveSettings();
+    toast("Opsætning gemt");
+  };
+  $("#reset").onclick = () => {
+    if (!confirm("Nulstil metaprompt, kriterier, regler og standardpriser til standard? (Gemmes først, når du trykker Gem.)")) return;
+    settings = { metaprompt: DEFAULT_METAPROMPT, criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
+    viewSetup();
+  };
+}
+
+function critRow(c) {
+  return `<tr>
+    <td><input data-k="id" value="${esc(c.id)}" class="idinput"></td>
+    <td><input data-k="category" value="${esc(c.category)}"></td>
+    <td><textarea data-k="name" rows="2">${esc(c.name)}</textarea></td>
+    <td><textarea data-k="S" rows="2">${esc(c.S)}</textarea></td>
+    <td><textarea data-k="M" rows="2">${esc(c.M)}</textarea></td>
+    <td><textarea data-k="L" rows="2">${esc(c.L)}</textarea></td>
+    <td><input data-k="weight" type="number" min="1" max="3" value="${c.weight}" class="xsinput"></td>
+    <td class="c"><input data-k="active" type="checkbox" ${c.active !== false ? "checked" : ""}></td>
+    <td><button class="ghost sm danger" data-delc>✕</button></td>
+  </tr>`;
+}
+
+// ---------- router ----------
+async function route() {
+  renderNav();
+  if (!user) return viewLogin();
+  if (!settings) await loadSettings();
+  const h = location.hash || "#/";
+  try {
+    let m;
+    if (h === "#/setup") viewSetup();
+    else if ((m = h.match(/^#\/p\/([^/]+)\/new$/))) await viewSection(m[1], null);
+    else if ((m = h.match(/^#\/p\/([^/]+)\/s\/([^/]+)$/))) await viewSection(m[1], m[2]);
+    else if ((m = h.match(/^#\/p\/([^/]+)$/))) await viewProject(m[1]);
+    else await viewProjects();
+  } catch (e) {
+    console.error(e);
+    main.innerHTML = `<div class="card err">Fejl: ${esc(e.message)}${e.code === "permission-denied" ? "<br>Din bruger har ikke adgang – tjek Firestore-reglerne." : ""}</div>`;
+  }
+  window.scrollTo(0, 0);
+}
+
+window.addEventListener("hashchange", route);
+onAuthStateChanged(auth, (u) => { user = u; settings = u ? settings : null; route(); });

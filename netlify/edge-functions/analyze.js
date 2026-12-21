@@ -1,0 +1,95 @@
+// Netlify Edge Function: /api/analyze
+// Tjekker Firebase-login og streamer svaret fra sprogmodellen tilbage som ren tekst.
+// Edge functions må køre længe, så længe de streamer – derfor ingen timeout ved lange analyser.
+import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
+
+const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
+const env = (k, d = "") => Netlify.env.get(k) ?? d;
+
+export default async (req) => {
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+
+  // 1) Login-tjek
+  const fbProject = env("FIREBASE_PROJECT_ID", "new-price-model");
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  let email = "";
+  try {
+    const { payload } = await jwtVerify(token, JWKS, { issuer: `https://securetoken.google.com/${fbProject}`, audience: fbProject });
+    email = String(payload.email || "").toLowerCase();
+  } catch {
+    return new Response("Ikke logget ind", { status: 401 });
+  }
+  const allowed = env("ALLOWED_EMAILS").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (allowed.length && !allowed.includes(email)) return new Response("Brugeren har ikke adgang", { status: 403 });
+
+  // 2) Kald sprogmodellen
+  const { system, user } = await req.json();
+  if (!system || !user) return new Response("Mangler prompt", { status: 400 });
+
+  const provider = env("LLM_PROVIDER", "azure").toLowerCase();
+  const maxTokens = Number(env("LLM_MAX_TOKENS", "16000"));
+  const temp = env("LLM_TEMPERATURE");
+  let url, headers, body, model, kind;
+
+  if (provider === "anthropic") {
+    kind = "anthropic";
+    model = env("ANTHROPIC_MODEL", "claude-sonnet-5-5");
+    url = "https://api.anthropic.com/v1/messages";
+    headers = { "x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01", "content-type": "application/json" };
+    body = { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }], stream: true };
+    if (temp) body.temperature = Number(temp);
+  } else {
+    kind = "openai";
+    const messages = [{ role: "system", content: system }, { role: "user", content: user }];
+    if (provider === "openai") {
+      model = env("OPENAI_MODEL", "gpt-4.1");
+      url = "https://api.openai.com/v1/chat/completions";
+      headers = { Authorization: `Bearer ${env("OPENAI_API_KEY")}`, "content-type": "application/json" };
+      body = { model, messages, stream: true, max_completion_tokens: maxTokens, response_format: { type: "json_object" } };
+    } else {
+      model = env("AZURE_OPENAI_DEPLOYMENT");
+      const ep = env("AZURE_OPENAI_ENDPOINT").replace(/\/+$/, "");
+      url = `${ep}/openai/deployments/${model}/chat/completions?api-version=${env("AZURE_OPENAI_API_VERSION", "2024-10-21")}`;
+      headers = { "api-key": env("AZURE_OPENAI_API_KEY"), "content-type": "application/json" };
+      body = { messages, stream: true, max_completion_tokens: maxTokens, response_format: { type: "json_object" } };
+    }
+    if (temp) body.temperature = Number(temp);
+  }
+
+  const upstream = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  if (!upstream.ok || !upstream.body) {
+    return new Response(`Fejl fra ${provider}: ${upstream.status} ${await upstream.text()}`, { status: 502 });
+  }
+
+  // 3) Oversæt SSE-strømmen til ren tekst
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  let buf = "";
+  const stream = upstream.body.pipeThrough(new TransformStream({
+    transform(chunk, ctrl) {
+      buf += dec.decode(chunk, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        let j; try { j = JSON.parse(data); } catch { continue; }
+        if (kind === "anthropic") {
+          if (j.type === "content_block_delta" && j.delta?.text) ctrl.enqueue(enc.encode(j.delta.text));
+          else if (j.type === "error") ctrl.enqueue(enc.encode(`\n[[ERROR]]${j.error?.message || "ukendt fejl"}`));
+        } else {
+          const t = j.choices?.[0]?.delta?.content;
+          if (t) ctrl.enqueue(enc.encode(t));
+          if (j.error) ctrl.enqueue(enc.encode(`\n[[ERROR]]${j.error.message || "ukendt fejl"}`));
+        }
+      }
+    },
+  }));
+
+  return new Response(stream, {
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-llm-model": `${provider}:${model}` },
+  });
+};
+
+export const config = { path: "/api/analyze" };

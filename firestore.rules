@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Skriv de e-mails, der må bruge værktøjet, her:
+    function allowed() {
+      return request.auth != null
+        && request.auth.token.email in ['din@email.dk'];
+    }
+
+    match /settings/{id} {
+      allow read, write: if allowed();
+    }
+    match /projects/{pid} {
+      allow read, write: if allowed();
+      match /sections/{sid} {
+        allow read, write: if allowed();
+      }
+    }
+  }
+}
