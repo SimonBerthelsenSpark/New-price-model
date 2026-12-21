@@ -158,6 +158,14 @@ PRINCIPPER FOR STØRRELSE (fast):
 - Kunde og leveranceteam skal kunne nå samme vurdering ud fra story-teksten alene. Hver begrundelse skal pege på noget konkret i teksten eller i BC.
 - Størrelsen beregnes af systemet ud fra 7 dimensioner – du skal IKKE selv angive S/M/L.
 
+LEVERANCEPLAN PR. STORY (fast – påvirker IKKE størrelsen):
+- List i "tasks" de konkrete opgaver, der skal laves for at levere storyen (typisk 3–8): opsætning, AL-udvikling, data, test, dokumentation, afklaring. Skriv dem så konkret, at de kan udføres – nævn BC-sider/objekter.
+- "who" for hver opgave:
+  • "Agent" – kan udføres af en AI-agent alene med lav risiko (fx generere AL-kode til table/page extensions, Configuration Package/RapidStart-data, testcodeunits, testscenarier, Word-layout-udkast, dokumentation og brugervejledning).
+  • "Agent + review" – agenten laver arbejdet, et menneske reviewer og godkender (fx kode i pull request, opsætning i sandbox, datamapping, rettigheder).
+  • "Menneske" – kræver menneskelig dømmekraft, adgang eller ansvar (fx workshops og beslutninger med kunden, opsætning der kræver kundens konti/legitimationsoplysninger, UAT-godkendelse, idriftsættelse i produktion, økonomiske/juridiske valg).
+- "humanInLoop": hvad et menneske konkret skal godkende, beslutte eller verificere ved opgaven (tom tekst hvis intet).
+
 STANDARD SKAL VÆRE TYDELIG (fast):
 - bcFit: "Standard" = virker i BC med stamdata/små valg; "Konfiguration" = standard BC, men kræver opsætning (ingen kode); "Tilpasning" = AL-udvidelse af en standardproces; "Ny udvikling" = ny funktionalitet uden standardmønster.
 - Afhængigheder (C30) vurderes kun som det, storyen selv venter på. At andre stories afhænger af denne, gør den ikke større. Afhængighed af ren opsætning (fx e-mailkonto, dimensioner) er Lav.
@@ -192,7 +200,8 @@ Format:
       "objects": ["Kun objekter der skal udvikles/udvides, fx Table ext. 18 Customer – tom liste ved Standard/Konfiguration"],
       "criteria": [{ "id": "C25", "level": "LOW", "note": "kort, observerbar begrundelse" }],
       "reason": "Samlet begrundelse for omfanget",
-      "assumptions": ["..."]
+      "assumptions": ["..."],
+      "tasks": [{ "task": "Konkret opgave", "type": "Opsætning | Udvikling | Data | Test | Dokumentation | Afklaring", "who": "Agent | Agent + review | Menneske", "humanInLoop": "Hvad et menneske godkender/beslutter – tom hvis intet" }]
     }
   ],
   "openQuestions": ["Spørgsmål til kunden"]
@@ -251,7 +260,8 @@ const FIELD_DA = {
   title: "Navngiver story", asA: "Formulerer user story", iWant: "Formulerer user story", soThat: "Formulerer user story",
   acceptanceCriteria: "Skriver acceptkriterier", bcFit: "Vurderer fit/gap mod standard BC", bcStandard: "Beskriver hvad standard BC dækker", standardFeatures: "Navngiver standardfunktioner i BC", bcGap: "Beskriver gap – hvad der skal udvikles",
   objects: "Finder berørte BC-objekter", criteria: "Vurderer BC-kriterier", id: "Vurderer BC-kriterier", level: "Vurderer BC-kriterier", note: "Begrunder kriterie",
-  reason: "Begrunder omfanget", assumptions: "Noterer antagelser", openQuestions: "Samler åbne spørgsmål til kunden",
+  reason: "Begrunder omfanget", assumptions: "Noterer antagelser",
+  tasks: "Planlægger konkrete opgaver", task: "Planlægger konkrete opgaver", type: "Planlægger konkrete opgaver", who: "Fordeler opgaver mellem agent og menneske", humanInLoop: "Markerer hvor mennesket skal ind", openQuestions: "Samler åbne spørgsmål til kunden",
 };
 function readStream(out) {
   const unq = (x) => { try { return JSON.parse(`"${x}"`); } catch { return x; } };
@@ -474,12 +484,13 @@ async function viewProject(pid) {
 }
 
 function exportCsv(p, sections) {
-  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "Standardfunktioner", "Det dækker standard", "Gap (skal udvikles)", "Objekter", ...settings.dimensions.map((d) => d.name), "Høj", "Mellem", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse"];
+  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "Standardfunktioner", "Det dækker standard", "Gap (skal udvikles)", "Objekter", ...settings.dimensions.map((d) => d.name), "Høj", "Mellem", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse", "Opgaver (udføres af · human in the loop)"];
   const lines = [head];
   for (const s of sections) for (const st of s.result?.stories || []) {
     const c = calcStory(st);
     lines.push([s.title, st.title, st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join(" • "), st.bcFit, (st.standardFeatures || []).join(", "), st.bcStandard, st.bcGap,
-      (st.objects || []).join(", "), ...c.dims.map((d) => LVL_DA[d.level]), c.high, c.mid, c.size, c.effective, p.prices?.[c.effective] ?? 0, st.reason]);
+      (st.objects || []).join(", "), ...c.dims.map((d) => LVL_DA[d.level]), c.high, c.mid, c.size, c.effective, p.prices?.[c.effective] ?? 0, st.reason,
+      (Array.isArray(st.tasks) ? st.tasks : []).map((t, i) => `${i + 1}. ${t.task} [${whoOf(t.who).label}]${t.humanInLoop ? ` ✋ ${t.humanInLoop}` : ""}`).join(" | ")]);
   }
   const csv = "\ufeff" + lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const a = document.createElement("a");
@@ -625,6 +636,48 @@ const FITS = [
 const fitOf = (st) => FITS.find((f) => f.k === st.bcFit) || { k: st.bcFit || "Ukendt", cls: "unk", icon: "?", label: st.bcFit || "Ikke angivet", desc: "" };
 const isStd = (st) => ["Standard", "Konfiguration"].includes(st.bcFit);
 
+const WHO = {
+  "Agent": { cls: "ag", icon: "🤖", label: "Agent" },
+  "Agent + review": { cls: "ar", icon: "🤖👤", label: "Agent + review" },
+  "Menneske": { cls: "hu", icon: "👤", label: "Menneske" },
+};
+const whoOf = (w) => {
+  const k = String(w || "").toLowerCase();
+  if (k.includes("review") || (k.includes("agent") && k.includes("menneske"))) return WHO["Agent + review"];
+  if (k.includes("agent")) return WHO["Agent"];
+  return WHO["Menneske"];
+};
+
+function tasksTable(st) {
+  const tasks = Array.isArray(st.tasks) ? st.tasks : [];
+  if (!tasks.length) return `<p class="muted xs">Ingen opgaveliste – kør analysen igen for at få en leveranceplan.</p>`;
+  return `<table class="tasks">
+    <thead><tr><th>#</th><th>Hvad skal laves</th><th>Type</th><th>Udføres af</th><th>Human in the loop</th></tr></thead>
+    <tbody>${tasks.map((t, i) => { const w = whoOf(t.who); return `<tr>
+      <td class="muted">${i + 1}</td>
+      <td>${esc(t.task)}</td>
+      <td><span class="ttype">${esc(t.type || "")}</span></td>
+      <td><span class="who ${w.cls}">${w.icon} ${w.label}</span></td>
+      <td>${t.humanInLoop ? `<span class="hitl">✋ ${esc(t.humanInLoop)}</span>` : '<span class="muted xs">–</span>'}</td>
+    </tr>`; }).join("")}</tbody>
+  </table>`;
+}
+
+function deliveryOverview(stories) {
+  const all = stories.flatMap((st, si) => (Array.isArray(st.tasks) ? st.tasks : []).map((t) => ({ ...t, story: st.id || `US${si + 1}` })));
+  if (!all.length) return "";
+  const groups = Object.values(WHO).map((w) => ({ ...w, n: all.filter((t) => whoOf(t.who) === w).length }));
+  const checkpoints = all.filter((t) => t.humanInLoop);
+  return `
+  <div class="card mixcard">
+    <div class="head"><h2>Leveranceplan – agenter og mennesker</h2><span class="muted xs">Påvirker ikke størrelse eller pris – fordelingen mellem menneske og agent ændrer ikke storyens scope</span></div>
+    <div class="mixbar">${groups.filter((g) => g.n).map((g) => `<span class="mb ${g.cls}" style="flex:${g.n}">${g.icon} ${g.n}</span>`).join("")}</div>
+    <div class="mixlegend">${groups.map((g) => `<div><span class="who ${g.cls}">${g.icon} ${g.label}</span> <b>${g.n}</b> opgaver · ${Math.round((g.n / all.length) * 100)} %</div>`).join("")}</div>
+    ${checkpoints.length ? `<details class="sub mt"><summary><b>${checkpoints.length} menneskelige kontrolpunkter</b> (human in the loop)</summary>
+      <ul class="cplist">${checkpoints.map((t) => `<li><b>${esc(t.story)}</b> ${esc(t.task)} <div class="hitl">✋ ${esc(t.humanInLoop)}</div></li>`).join("")}</ul></details>` : ""}
+  </div>`;
+}
+
 function fitOverview(p, stories) {
   const rows = FITS.map((f) => {
     const list = stories.filter((st) => st.bcFit === f.k);
@@ -651,6 +704,7 @@ function renderResults(p, s) {
   </div>
   ${r.summary ? `<div class="card"><h2>Opsummering</h2><p>${esc(r.summary)}</p>${s.model ? `<p class="muted xs">Model: ${esc(s.model)} · analyseret ${fmtDate(s.analyzedAt)}</p>` : ""}</div>` : ""}
   ${fitOverview(p, r.stories || [])}
+  ${deliveryOverview(r.stories || [])}
   ${[["std", "Dækket af standard Business Central", "Standard og konfiguration – ingen udvikling", true], ["dev", "Kræver udvikling", "Tilpasning og ny udvikling", false]].map(([cls, title, sub, std]) => {
     const list = (r.stories || []).map((st, i) => [st, i]).filter(([st]) => isStd(st) === std);
     if (!list.length) return "";
@@ -708,6 +762,10 @@ function renderStory(p, st, i) {
         </table>
         ${c.info.length ? `<div class="xs mt">${c.info.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("")}</div>` : ""}
       </div>
+    </div>
+    <div class="taskbox">
+      <h4>Hvad skal laves – leveranceplan</h4>
+      ${tasksTable(st)}
     </div>
     <div class="row sfoot">
       <label class="inline">Størrelse

@@ -18,7 +18,7 @@ const SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["title", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "standardFeatures", "bcStandard", "bcGap", "objects", "criteria", "reason", "assumptions"],
+        required: ["title", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "standardFeatures", "bcStandard", "bcGap", "objects", "criteria", "reason", "assumptions", "tasks"],
         properties: {
           title: STR, asA: STR, iWant: STR, soThat: STR,
           acceptanceCriteria: STRS,
@@ -33,6 +33,12 @@ const SCHEMA = {
           },
           reason: STR,
           assumptions: STRS,
+          tasks: {
+            type: "array",
+            items: { type: "object", required: ["task", "type", "who", "humanInLoop"], properties: {
+              task: STR, type: { type: "string", enum: ["Opsætning", "Udvikling", "Data", "Test", "Dokumentation", "Afklaring"] },
+              who: { type: "string", enum: ["Agent", "Agent + review", "Menneske"] }, humanInLoop: STR } },
+          },
         },
       },
     },

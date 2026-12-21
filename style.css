@@ -350,3 +350,21 @@ table.heat td { border: 0; width: 42px; height: 34px; padding: 0; text-align: ce
 .sg.gap { background: #fbf3dc; } .sg.gap h4 { color: #8a6a00; }
 .sg.gap.none { background: #f4f4ef; } .sg.gap.none h4 { color: var(--muted); }
 .chip.stdchip { background: #dfeAd6; background: #dde9d4; color: #34522a; }
+
+/* Leveranceplan */
+.taskbox { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 4px; }
+table.tasks td, table.tasks th { padding: 7px 8px; font-size: 13px; }
+table.tasks td:nth-child(2) { width: 40%; }
+.ttype { font-size: 11px; background: var(--brand-2); padding: 1px 7px; border-radius: 4px; color: var(--muted); white-space: nowrap; }
+.who { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.who.ag { background: #e4ecf5; color: #2b4d73; }
+.who.ar { background: #efe7f6; color: #5a3a78; }
+.who.hu { background: var(--yellow-soft); color: #6b5200; }
+.hitl { font-size: 12.5px; color: #6b5200; }
+.mixbar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; gap: 2px; margin: 6px 0 10px; }
+.mb { display: grid; place-items: center; font-size: 12px; font-weight: 700; min-width: 40px; }
+.mb.ag { background: #c9d9ec; color: #2b4d73; } .mb.ar { background: #dccdea; color: #5a3a78; } .mb.hu { background: var(--yellow); color: var(--dark); }
+.mixlegend { display: flex; gap: 24px; flex-wrap: wrap; font-size: 13px; }
+.cplist { margin-top: 8px; font-size: 13px; color: var(--ink); }
+.cplist li { margin-bottom: 6px; }
+.mixcard .head { align-items: baseline; }
