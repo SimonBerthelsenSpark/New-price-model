@@ -7,6 +7,14 @@ const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_acco
 const env = (k, d = "") => Netlify.env.get(k) ?? d;
 
 export default async (req) => {
+  try {
+    return await handle(req);
+  } catch (e) {
+    return new Response(`Serverfejl i analyze: ${e?.message || e}`, { status: 500 });
+  }
+};
+
+async function handle(req) {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
   // 1) Login-tjek
@@ -56,7 +64,23 @@ export default async (req) => {
     if (temp) body.temperature = Number(temp);
   }
 
-  const upstream = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  const missing = [];
+  if (provider === "anthropic" && !env("ANTHROPIC_API_KEY")) missing.push("ANTHROPIC_API_KEY");
+  if (provider === "openai" && !env("OPENAI_API_KEY")) missing.push("OPENAI_API_KEY");
+  if (provider === "azure") {
+    if (!env("AZURE_OPENAI_API_KEY")) missing.push("AZURE_OPENAI_API_KEY");
+    if (!/^https:\/\/[^/]+/.test(env("AZURE_OPENAI_ENDPOINT")) || env("AZURE_OPENAI_ENDPOINT").includes("DIT-RESSOURCENAVN")) missing.push("AZURE_OPENAI_ENDPOINT");
+    if (!env("AZURE_OPENAI_DEPLOYMENT")) missing.push("AZURE_OPENAI_DEPLOYMENT");
+  }
+  if (!["azure", "openai", "anthropic"].includes(provider)) missing.push(`LLM_PROVIDER (ukendt værdi "${provider}")`);
+  if (missing.length) return new Response(`LLM_PROVIDER=${provider}, men disse variabler mangler eller er ugyldige i Netlify: ${missing.join(", ")}`, { status: 500 });
+
+  let upstream;
+  try {
+    upstream = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch (e) {
+    return new Response(`Kunne ikke kontakte ${provider} (${url.split("?")[0]}): ${e.message}`, { status: 502 });
+  }
   if (!upstream.ok || !upstream.body) {
     return new Response(`Fejl fra ${provider}: ${upstream.status} ${await upstream.text()}`, { status: 502 });
   }
