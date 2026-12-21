@@ -18,12 +18,14 @@ const SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["title", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "bcStandard", "objects", "criteria", "reason", "assumptions"],
+        required: ["title", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "standardFeatures", "bcStandard", "bcGap", "objects", "criteria", "reason", "assumptions"],
         properties: {
           title: STR, asA: STR, iWant: STR, soThat: STR,
           acceptanceCriteria: STRS,
           bcFit: { type: "string", enum: ["Standard", "Konfiguration", "Tilpasning", "Ny udvikling"] },
+          standardFeatures: STRS,
           bcStandard: STR,
+          bcGap: STR,
           objects: STRS,
           criteria: {
             type: "array",

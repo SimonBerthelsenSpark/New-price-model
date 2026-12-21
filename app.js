@@ -158,6 +158,11 @@ PRINCIPPER FOR STØRRELSE (fast):
 - Kunde og leveranceteam skal kunne nå samme vurdering ud fra story-teksten alene. Hver begrundelse skal pege på noget konkret i teksten eller i BC.
 - Størrelsen beregnes af systemet ud fra 7 dimensioner – du skal IKKE selv angive S/M/L.
 
+STANDARD SKAL VÆRE TYDELIG (fast):
+- bcFit: "Standard" = virker i BC med stamdata/små valg; "Konfiguration" = standard BC, men kræver opsætning (ingen kode); "Tilpasning" = AL-udvidelse af en standardproces; "Ny udvikling" = ny funktionalitet uden standardmønster.
+- Hvis et krav både kan løses med standard OG har et gap, så lav to stories: én for standard-/konfigurationsdelen og én for gap'et. Bland dem ikke.
+- Navngiv altid de standardfunktioner, der bruges (standardFeatures), og skriv gap'et konkret (bcGap). Ved Standard/Konfiguration er bcGap tom og objects en tom liste.
+
 DE 7 DIMENSIONER (BC-kontekst):
 ${dimTable}
 
@@ -179,8 +184,10 @@ Format:
       "soThat": "hvorfor",
       "acceptanceCriteria": ["..."],
       "bcFit": "Standard | Konfiguration | Tilpasning | Ny udvikling",
-      "bcStandard": "Hvad standard BC dækker, og hvad der mangler",
-      "objects": ["Table ext. 18 Customer", "..."],
+      "standardFeatures": ["Navngivne standardfunktioner i BC der bruges, fx Price List Lines, Approval Workflow, Reminder Terms"],
+      "bcStandard": "Hvad standard BC dækker i denne story, og hvilken opsætning der skal laves",
+      "bcGap": "Hvad standard IKKE dækker og derfor skal udvikles – tom tekst hvis intet",
+      "objects": ["Kun objekter der skal udvikles/udvides, fx Table ext. 18 Customer – tom liste ved Standard/Konfiguration"],
       "criteria": [{ "id": "C25", "level": "LOW", "note": "kort, observerbar begrundelse" }],
       "reason": "Samlet begrundelse for omfanget",
       "assumptions": ["..."]
@@ -240,7 +247,7 @@ async function runAnalysis(system, userText, { onStart, onProgress } = {}) {
 const FIELD_DA = {
   summary: "Skriver opsummering af afsnittet",
   title: "Navngiver story", asA: "Formulerer user story", iWant: "Formulerer user story", soThat: "Formulerer user story",
-  acceptanceCriteria: "Skriver acceptkriterier", bcFit: "Vurderer fit/gap mod standard BC", bcStandard: "Beskriver hvad standard BC dækker",
+  acceptanceCriteria: "Skriver acceptkriterier", bcFit: "Vurderer fit/gap mod standard BC", bcStandard: "Beskriver hvad standard BC dækker", standardFeatures: "Navngiver standardfunktioner i BC", bcGap: "Beskriver gap – hvad der skal udvikles",
   objects: "Finder berørte BC-objekter", criteria: "Vurderer BC-kriterier", id: "Vurderer BC-kriterier", level: "Vurderer BC-kriterier", note: "Begrunder kriterie",
   reason: "Begrunder omfanget", assumptions: "Noterer antagelser", openQuestions: "Samler åbne spørgsmål til kunden",
 };
@@ -413,10 +420,10 @@ async function viewProject(pid) {
     <div class="card">
       <h2>Afsnit</h2>
       ${rows.length ? `<table class="list">
-        <thead><tr><th>Afsnit</th><th class="r">Stories</th><th class="r">S/M/L</th><th class="r">Pris</th><th>Status</th></tr></thead>
+        <thead><tr><th>Afsnit</th><th class="r">Stories</th><th class="r">Standard</th><th class="r">S/M/L</th><th class="r">Pris</th><th>Status</th></tr></thead>
         <tbody>${rows.map(({ s, t }) => `
           <tr data-go="#/p/${p.id}/s/${s.id}"><td><b>${esc(s.title)}</b><div class="muted xs">${s.sourceType === "pdf" ? "PDF: " + esc(s.fileName) : "Indsat tekst"}</div></td>
-          <td class="r">${t.count}</td><td class="r">${t.S}/${t.M}/${t.L}</td><td class="r">${money(t.price)}</td>
+          <td class="r">${t.count}</td><td class="r">${(s.result?.stories || []).filter(isStd).length} af ${t.count}</td><td class="r">${t.S}/${t.M}/${t.L}</td><td class="r">${money(t.price)}</td>
           <td>${s.result ? `<span class="pill ok">Analyseret</span>` : `<span class="pill">Kladde</span>`}</td></tr>`).join("")}</tbody>
       </table>` : `<p class="muted">Ingen afsnit endnu.</p>`}
       <div class="row mt"><button id="news">+ Nyt afsnit</button></div>
@@ -465,11 +472,11 @@ async function viewProject(pid) {
 }
 
 function exportCsv(p, sections) {
-  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "BC standard", "Objekter", ...settings.dimensions.map((d) => d.name), "Høj", "Mellem", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse"];
+  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "Standardfunktioner", "Det dækker standard", "Gap (skal udvikles)", "Objekter", ...settings.dimensions.map((d) => d.name), "Høj", "Mellem", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse"];
   const lines = [head];
   for (const s of sections) for (const st of s.result?.stories || []) {
     const c = calcStory(st);
-    lines.push([s.title, st.title, st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join(" • "), st.bcFit, st.bcStandard,
+    lines.push([s.title, st.title, st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join(" • "), st.bcFit, (st.standardFeatures || []).join(", "), st.bcStandard, st.bcGap,
       (st.objects || []).join(", "), ...c.dims.map((d) => LVL_DA[d.level]), c.high, c.mid, c.size, c.effective, p.prices?.[c.effective] ?? 0, st.reason]);
   }
   const csv = "\ufeff" + lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
@@ -607,6 +614,30 @@ async function viewSection(pid, sid) {
   bindResults(pid, s);
 }
 
+const FITS = [
+  { k: "Standard", cls: "std", icon: "✓", label: "Standard BC", desc: "Virker i standard – kun stamdata og små valg" },
+  { k: "Konfiguration", cls: "cfg", icon: "⚙", label: "Konfiguration", desc: "Standard BC med opsætning – ingen kode" },
+  { k: "Tilpasning", cls: "ext", icon: "✎", label: "Tilpasning", desc: "AL-udvidelse af en standardproces" },
+  { k: "Ny udvikling", cls: "new", icon: "★", label: "Ny udvikling", desc: "Ny funktionalitet uden standardmønster" },
+];
+const fitOf = (st) => FITS.find((f) => f.k === st.bcFit) || { k: st.bcFit || "Ukendt", cls: "unk", icon: "?", label: st.bcFit || "Ikke angivet", desc: "" };
+const isStd = (st) => ["Standard", "Konfiguration"].includes(st.bcFit);
+
+function fitOverview(p, stories) {
+  const rows = FITS.map((f) => {
+    const list = stories.filter((st) => st.bcFit === f.k);
+    return { ...f, n: list.length, price: list.reduce((a, st) => a + (Number(p.prices?.[calcStory(st).effective]) || 0), 0) };
+  });
+  const total = stories.length || 1;
+  const stdN = rows[0].n + rows[1].n;
+  return `
+  <div class="card fitcard">
+    <div class="head"><h2>Hvad er standard?</h2><span class="fit-headline"><b>${stdN} af ${stories.length}</b> stories løses med standard Business Central (uden kode)</span></div>
+    <div class="fitbar">${rows.filter((r) => r.n).map((r) => `<span class="fb ${r.cls}" style="flex:${r.n}" title="${esc(r.label)}: ${r.n}">${r.icon} ${r.n}</span>`).join("")}</div>
+    <div class="fitlegend">${rows.map((r) => `<div class="fl ${r.cls} ${r.n ? "" : "zero"}"><span class="fdot">${r.icon}</span><div><b>${esc(r.label)}</b> · ${r.n} ${r.n === 1 ? "story" : "stories"} · ${money(r.price)}<div class="muted xs">${esc(r.desc)}</div></div></div>`).join("")}</div>
+  </div>`;
+}
+
 function renderResults(p, s) {
   const r = s.result;
   const t = sectionTotals(s, p.prices);
@@ -617,23 +648,30 @@ function renderResults(p, s) {
     <div class="kpi accent"><span>Pris for afsnittet</span><b>${money(t.price)}</b></div>
   </div>
   ${r.summary ? `<div class="card"><h2>Opsummering</h2><p>${esc(r.summary)}</p>${s.model ? `<p class="muted xs">Model: ${esc(s.model)} · analyseret ${fmtDate(s.analyzedAt)}</p>` : ""}</div>` : ""}
-  ${(r.stories || []).map((st, i) => renderStory(p, st, i)).join("")}
+  ${fitOverview(p, r.stories || [])}
+  ${[["std", "Dækket af standard Business Central", "Standard og konfiguration – ingen udvikling", true], ["dev", "Kræver udvikling", "Tilpasning og ny udvikling", false]].map(([cls, title, sub, std]) => {
+    const list = (r.stories || []).map((st, i) => [st, i]).filter(([st]) => isStd(st) === std);
+    if (!list.length) return "";
+    const sum = list.reduce((a, [st]) => a + (Number(p.prices?.[calcStory(st).effective]) || 0), 0);
+    return `<div class="group-head ${cls}"><div><h2>${title}</h2><span class="muted xs">${sub}</span></div><div class="gh-sum">${list.length} ${list.length === 1 ? "story" : "stories"} · <b>${money(sum)}</b></div></div>
+      ${list.map(([st, i]) => renderStory(p, st, i)).join("")}`;
+  }).join("")}
   ${r.openQuestions?.length ? `<div class="card"><h2>Åbne spørgsmål til kunden</h2><ul>${r.openQuestions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}`;
 }
 
 function renderStory(p, st, i) {
   const c = calcStory(st);
-  const fitCls = { "Standard": "ok", "Konfiguration": "ok", "Tilpasning": "warn", "Ny udvikling": "bad" }[st.bcFit] || "";
+  const fit = fitOf(st);
   const lvl = (l) => `<i class="lvl ${l}">${LVL_DA[l]}</i>`;
   return `
-  <div class="card story">
+  <div class="card story fit-${fit.cls}">
+    <div class="fitband ${fit.cls}"><span class="fdot">${fit.icon}</span><b>${esc(fit.label)}</b><span>${esc(fit.desc)}</span></div>
     <div class="shead">
       <span class="size big ${c.effective}">${c.effective}</span>
       <div class="stitle">
         <div class="muted xs">${esc(st.id)} · ${c.high} Høj · ${c.mid} Mellem${c.overridden ? ` · beregnet ${c.size}, manuelt sat til ${c.effective}` : ""}</div>
         <h3>${esc(st.title)}</h3>
       </div>
-      ${st.bcFit ? `<span class="pill ${fitCls}">${esc(st.bcFit)}</span>` : ""}
       <div class="sprice">${money(p.prices?.[c.effective])}</div>
     </div>
     ${c.split ? `<div class="warnbox"><b>${esc(settings.thresholds.split?.label || "Opdelingsregel")}:</b> ${c.high} Høj og ${c.mid} Mellem – ${esc(settings.thresholds.split?.note || "del storyen op før build")}.</div>` : ""}
@@ -643,9 +681,15 @@ function renderStory(p, st, i) {
       <div>
         <h4>Acceptkriterier</h4>
         <ul>${(st.acceptanceCriteria || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
-        <h4>Standard Business Central</h4>
-        <p>${esc(st.bcStandard)}</p>
-        ${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}
+        <div class="stdgap">
+          <div class="sg std"><h4>✓ Det dækker standard BC</h4>
+            <p>${esc(st.bcStandard) || '<span class="muted">–</span>'}</p>
+            ${st.standardFeatures?.length ? `<div class="chips">${st.standardFeatures.map((o) => `<span class="chip stdchip">${esc(o)}</span>`).join("")}</div>` : ""}
+          </div>
+          <div class="sg gap ${st.bcGap || st.objects?.length ? "" : "none"}"><h4>✎ Skal udvikles (gap)</h4>
+            ${st.bcGap || st.objects?.length ? `<p>${esc(st.bcGap || "")}</p>${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}` : `<p class="muted">Intet – løses uden kode.</p>`}
+          </div>
+        </div>
         <h4>Begrundelse</h4>
         <p>${esc(st.reason)}</p>
         ${st.assumptions?.length ? `<h4>Antagelser</h4><ul>${st.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
