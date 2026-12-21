@@ -51,6 +51,30 @@ function toast(msg, kind = "ok") {
 
 function go(hash) { location.hash = hash; }
 
+// Enkel dialog i appens eget design (i stedet for browserens prompt)
+function openModal({ title, text = "", fields = [], ok = "OK" }) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement("div");
+    wrap.className = "modal-wrap";
+    wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">
+      <h2>${esc(title)}</h2>${text ? `<p class="muted">${esc(text)}</p>` : ""}
+      ${fields.map((f) => `<label>${esc(f.label)}<input data-id="${f.id}" placeholder="${esc(f.placeholder || "")}" value="${esc(f.value || "")}"></label>`).join("")}
+      <div class="row modal-actions"><button class="ghost" data-x>Annullér</button><button data-ok>${esc(ok)}</button></div></div>`;
+    document.body.appendChild(wrap);
+    const close = (v) => { wrap.remove(); resolve(v); };
+    const submit = () => {
+      const v = Object.fromEntries([...wrap.querySelectorAll("input")].map((i) => [i.dataset.id, i.value.trim()]));
+      if (fields[0] && !v[fields[0].id]) { wrap.querySelector("input").focus(); return; }
+      close(v);
+    };
+    wrap.querySelector("[data-x]").onclick = () => close(null);
+    wrap.querySelector("[data-ok]").onclick = submit;
+    wrap.onclick = (e) => { if (e.target === wrap) close(null); };
+    wrap.onkeydown = (e) => { if (e.key === "Escape") close(null); if (e.key === "Enter") submit(); };
+    setTimeout(() => wrap.querySelector("input, [data-ok]")?.focus(), 30);
+  });
+}
+
 // ---------- settings ----------
 async function loadSettings() {
   const snap = await getDoc(doc(db, "settings", "global"));
@@ -396,29 +420,30 @@ async function viewProjects() {
   const snap = await getDocs(query(collection(db, "projects"), orderBy("updatedAt", "desc")));
   const projects = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   main.innerHTML = `
-  <div class="head"><h1>Projekter</h1><button id="newp">+ Nyt projekt</button></div>
+  <div class="head"><div><h1>Projekter</h1><p class="muted sub">Fra kravtekst til user stories, størrelse og pris.</p></div><button id="newp">+ Nyt projekt</button></div>
   ${projects.length ? `
-  <table class="list">
-    <thead><tr><th>Projekt</th><th>Kunde</th><th>Priser XS / S / M / L</th><th class="r">Afsnit</th><th class="r">Samlet pris</th><th>Opdateret</th></tr></thead>
-    <tbody>${projects.map((p) => `
-      <tr data-go="#/p/${p.id}">
-        <td><b>${esc(p.name)}</b></td><td>${esc(p.customer)}</td>
-        <td>${SIZES.map((k) => money(priceFrom(p.prices, k))).join(" / ")}</td>
-        <td class="r">${p.sectionCount ?? 0}</td><td class="r">${money(p.totalPrice)}</td><td>${fmtDate(p.updatedAt)}</td>
-      </tr>`).join("")}</tbody>
-  </table>` : `<div class="empty card"><h2>Kom i gang på 3 trin</h2>
+  <div class="pgrid">${projects.map((p) => `
+    <a class="pcard" href="#/p/${p.id}">
+      <div class="pc-top"><b>${esc(p.name)}</b><span class="muted xs">${fmtDate(p.updatedAt)}</span></div>
+      <div class="muted">${esc(p.customer) || "Ingen kunde angivet"}</div>
+      <div class="pc-bottom"><span><b>${p.sectionCount ?? 0}</b> ${(p.sectionCount ?? 0) === 1 ? "afsnit" : "afsnit"}</span><span class="pc-price">${money(p.totalPrice)}</span></div>
+    </a>`).join("")}
+    <button class="pcard pnew" id="newp2"><span>+</span>Nyt projekt</button>
+  </div>` : `<div class="empty card"><h2>Kom i gang på 3 trin</h2>
     <div class="flow three"><div><span>1</span><b>Opret et projekt</b>Kunde, priser og evt. særlige forhold</div><div><span>2</span><b>Indsæt et afsnit</b>Upload en PDF eller indsæt tekst fra analysen</div><div><span>3</span><b>Tryk Analysér</b>Få user stories, størrelse og pris – med begrundelse</div></div></div>`}`;
-  main.querySelectorAll("tr[data-go]").forEach((tr) => (tr.onclick = () => go(tr.dataset.go)));
-  $("#newp").onclick = async () => {
-    const name = prompt("Navn på projektet");
-    if (!name) return;
+  const create = async () => {
+    const v = await openModal({ title: "Nyt projekt", text: "Du kan altid ændre det senere.", ok: "Opret projekt",
+      fields: [{ id: "name", label: "Projektnavn", placeholder: "fx Grossist A/S – BC-implementering" }, { id: "customer", label: "Kunde", placeholder: "fx Grossist A/S" }] });
+    if (!v) return;
     const ref = await addDoc(collection(db, "projects"), {
-      name, customer: "", industry: "", bcVersion: "BC SaaS (nyeste)", modules: "", description: "", projectPrompt: "",
+      name: v.name, customer: v.customer || "", industry: "", bcVersion: "BC SaaS (nyeste)", modules: "", description: "", projectPrompt: "",
       prices: { ...settings.defaultPrices }, sectionCount: 0, totalPrice: 0,
       createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     });
     go(`#/p/${ref.id}`);
   };
+  $("#newp").onclick = create;
+  if ($("#newp2")) $("#newp2").onclick = create;
 }
 
 async function loadProject(pid) {
@@ -470,8 +495,8 @@ async function viewProject(pid) {
 
     <div class="card">
       <h2>Priser for projektet</h2>
-      <div class="prices">
-        ${SIZES.map((k) => `<label><span class="size ${k}">${k}</span><input id="pr${k}" inputmode="numeric" value="${priceFrom(p.prices, k)}"> kr.</label>`).join("")}
+      <div class="pricegrid">
+        ${SIZES.map((k) => `<label class="pricecard"><span class="size big ${k}">${k}</span><span class="pc-name">${SIZE_NAMES[k]}</span><span class="pc-in"><input id="pr${k}" inputmode="numeric" value="${priceFrom(p.prices, k)}"> kr.</span></label>`).join("")}
       </div>
       <h2 class="mt">Projektets metadata</h2>
       <label>Navn<input id="pname" value="${esc(p.name)}"></label>
@@ -548,15 +573,18 @@ async function viewSection(pid, sid) {
   <details class="card" ${hasResult ? "" : "open"} id="inputbox">
     <summary><h2>Input ${s.text ? `<span class="muted xs">(${s.text.length.toLocaleString("da-DK")} tegn)</span>` : ""}</h2></summary>
     <label>Titel på afsnit<input id="stitle" value="${esc(s.title)}" placeholder="fx 4.2 Salgspriser og rabatter"></label>
-    <div class="pdfbox">
-      <label class="file">Upload PDF<input type="file" id="pdf" accept="application/pdf"></label>
-      <label class="inline">Fra side <input id="pfrom" type="number" min="1" class="xsinput"></label>
-      <label class="inline">til <input id="pto" type="number" min="1" class="xsinput"></label>
-      <span class="muted xs" id="pdfinfo">${s.sourceType === "pdf" ? `PDF: ${esc(s.fileName)} (sider ${esc(s.pages || "")})` : "…eller indsæt teksten direkte herunder"}</span>
+    <label class="dropzone" id="dz">
+      <input type="file" id="pdf" accept="application/pdf">
+      <span class="dz-icon">📄</span>
+      <span><b>Træk en PDF hertil</b> eller klik for at vælge · <span class="muted">eller indsæt teksten direkte herunder</span></span>
+    </label>
+    <div class="pdfrow">
+      <span class="muted xs" id="pdfinfo">${s.sourceType === "pdf" ? `📄 ${esc(s.fileName)} · sider ${esc(s.pages || "")}` : ""}</span>
+      <span class="pdfpages">Kun sider <input id="pfrom" type="number" min="1" class="xsinput" placeholder="fra"> – <input id="pto" type="number" min="1" class="xsinput" placeholder="til"></span>
     </div>
-    <label>Tekst fra analysen<textarea id="stext" rows="14" placeholder="Indsæt afsnittet her">${esc(s.text)}</textarea></label>
-    <details class="sub"><summary>Vis den fulde prompt, der sendes</summary><pre class="prompt">${esc(buildSystemPrompt(p))}</pre></details>
-    <div class="row mt"><button class="ghost" id="saves">Gem afsnit</button><button id="analyze">${hasResult ? "Analysér igen" : "Analysér"}</button></div>
+    <label>Tekst fra analysen <span class="muted xs" id="charcount">${s.text ? `${s.text.length.toLocaleString("da-DK")} tegn` : ""}</span><textarea id="stext" rows="14" placeholder="Indsæt afsnittet her – fx et kapitel fra kravspecifikationen">${esc(s.text)}</textarea></label>
+    <details class="sub"><summary>Avanceret: vis hvad der sendes til AI'en</summary><pre class="prompt">${esc(buildSystemPrompt(p))}</pre></details>
+    <div class="row mt actions-main"><button id="analyze" class="big">${hasResult ? "↻ Analysér igen" : "✦ Analysér"}</button><button class="ghost" id="saves">Gem som kladde</button></div>
     <div id="progress" class="progress hidden"></div>
   </details>
 
@@ -568,6 +596,14 @@ async function viewSection(pid, sid) {
     if (!pdfFile) return;
     await loadPdfText();
   };
+  const dz = $("#dz");
+  ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", async (e) => {
+    const f = [...(e.dataTransfer?.files || [])].find((x) => x.type === "application/pdf" || /\.pdf$/i.test(x.name));
+    if (!f) return toast("Træk en PDF-fil ind", "err");
+    pdfFile = f; await loadPdfText();
+  });
   const loadPdfText = async () => {
     $("#pdfinfo").textContent = "Læser PDF…";
     try {
@@ -575,12 +611,13 @@ async function viewSection(pid, sid) {
       $("#stext").value = r.text;
       s.sourceType = "pdf"; s.fileName = pdfFile.name; s.pages = r.range;
       if (!val("#stitle")) $("#stitle").value = pdfFile.name.replace(/\.pdf$/i, "");
-      $("#pdfinfo").textContent = `PDF: ${pdfFile.name} – sider ${r.range} af ${r.pages}. Ret gerne teksten til, før du analyserer.`;
+      $("#pdfinfo").textContent = `📄 ${pdfFile.name} · sider ${r.range} af ${r.pages} – ret gerne teksten til, før du analyserer`;
+      $("#charcount").textContent = `${r.text.length.toLocaleString("da-DK")} tegn`;
       if (!r.text.replace(/--- Side \d+ ---/g, "").trim()) toast("PDF'en ser ud til at være scannet (ingen tekst). Indsæt teksten manuelt.", "err");
     } catch (err) { $("#pdfinfo").textContent = "Kunne ikke læse PDF: " + err.message; }
   };
   $("#pfrom").onchange = $("#pto").onchange = () => pdfFile && loadPdfText();
-  $("#stext").oninput = () => { if (!pdfFile && s.sourceType !== "pdf") s.sourceType = "paste"; };
+  $("#stext").oninput = () => { if (!pdfFile && s.sourceType !== "pdf") s.sourceType = "paste"; $("#charcount").textContent = `${val("#stext").length.toLocaleString("da-DK")} tegn`; };
 
   const saveSection = async () => {
     s.title = val("#stitle").trim() || "Uden titel";
