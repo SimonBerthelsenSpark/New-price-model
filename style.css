@@ -382,3 +382,28 @@ table.tasks td:nth-child(2) { width: 40%; }
 .bundle-rules { display: flex; gap: 28px; flex-wrap: wrap; align-items: center; }
 .bundle-rules > div { display: flex; align-items: center; gap: 10px; }
 .bundle-rules input { margin: 0; }
+
+/* Sådan regnes det */
+.help p { line-height: 1.6; max-width: 900px; }
+.help h2 { display: flex; align-items: center; gap: 10px; }
+.hnum { display: inline-grid; place-items: center; min-width: 28px; height: 28px; border-radius: 8px; background: var(--dark); color: var(--yellow); font-size: 14px; }
+.help-intro { border-left: 4px solid var(--yellow); }
+.flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; }
+@media (max-width: 900px) { .flow { grid-template-columns: 1fr; } }
+.flow > div { background: var(--brand-2); border-radius: 10px; padding: 10px 12px; font-size: 13px; position: relative; }
+.flow span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--yellow); color: var(--dark); font-weight: 700; font-size: 12px; margin-bottom: 6px; }
+.flow > div { display: flex; flex-direction: column; }
+.tip { background: var(--yellow-soft); border-left: 3px solid var(--yellow); padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 13.5px; }
+.tip.warn { background: #f4f4ef; border-left-color: var(--dark); }
+.help-dims { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 10px 0; }
+.help-dims > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+.help-rules { padding-left: 20px; }
+.help-rules li { margin: 8px 0; }
+.help-rules .size { margin-right: 6px; }
+.help-prices { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0 12px; }
+.help-prices > div { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; }
+.help-b { margin-top: 8px; }
+.help-dimres { display: flex; flex-wrap: wrap; gap: 8px; }
+.help-dimres span { background: #fff; border: 1px solid var(--line); border-radius: 99px; padding: 3px 4px 3px 10px; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; }
+.example { border: 2px solid var(--yellow); }
+.ex-result { display: flex; align-items: center; gap: 10px; font-size: 16px; margin-top: 10px; }

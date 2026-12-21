@@ -828,7 +828,7 @@ function viewSetup() {
   const collapsed = new Set();
   let filter = "";
   setupDirty = false;
-  const tabs = [["meta", "Metaprompt"], ["dims", "Dimensioner"], ["rules", "Regler & priser"], ["crit", "BC-kriterier"]];
+  const tabs = [["help", "Sådan regnes det"], ["meta", "Metaprompt"], ["dims", "Dimensioner"], ["rules", "Regler & priser"], ["crit", "BC-kriterier"]];
   const LV3 = [["LOW", "Lav"], ["MID", "Mellem"], ["HIGH", "Høj"]];
   const groups = () => [...draft.dimensions.map((d) => ({ id: d.id, name: d.name })), { id: "INFO", name: "Information – tæller ikke i størrelsen" }];
 
@@ -847,6 +847,106 @@ function viewSetup() {
   const markDirty = (on = true) => { setupDirty = on; $("#dirty").classList.toggle("hidden", !on); };
   const grow = (root = main) => root.querySelectorAll("textarea.grow").forEach((t) => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; });
   const setPath = (obj, path, v) => { const k = path.split("."); let o = obj; for (let i = 0; i < k.length - 1; i++) o = o[k[i]]; o[k.at(-1)] = v; };
+
+  const tabHelp = () => {
+    const t = draft.thresholds;
+    const tiers = Object.fromEntries((t.tiers || []).map((x) => [x.size, x]));
+    const order = ["L", "M", "XS", "S"].filter((k) => tiers[k]);
+    const b = t.bundle || DEFAULT_BUNDLE;
+    const price = (k) => money(draft.defaultPrices?.[k] ?? 0);
+    const dimName = (id) => draft.dimensions.find((d) => d.id === id)?.name || id;
+    const crit = (id) => draft.criteria.find((c) => c.id === id);
+
+    // Regneeksempel – regnes med de aktuelle regler
+    const ex = [
+      { id: "C07", level: "LOW", why: "ét nyt felt på debitortabellen" },
+      { id: "C02", level: "LOW", why: "feltet vises på debitorkortet" },
+      { id: "C03", level: "MID", why: "feltet skal også stå på fakturaen" },
+      { id: "C25", level: "MID", why: "standard BC har ikke feltet – vi udvider" },
+      { id: "C30", level: "LOW", why: "afhænger ikke af andet" },
+    ].filter((e) => crit(e.id));
+    const dl = Object.fromEntries(draft.dimensions.map((d) => [d.id, "LOW"]));
+    for (const e of ex) { const d = crit(e.id).dimension; if (d in dl && LVL[e.level] > LVL[dl[d]]) dl[d] = e.level; }
+    const exHigh = Object.values(dl).filter((v) => v === "HIGH").length;
+    const exMid = Object.values(dl).filter((v) => v === "MID").length;
+    const exRes = evalTiers(t, exHigh, exMid, "Tilpasning");
+    const lv = (l) => `<i class="lvl ${l}">${LVL_DA[l]}</i>`;
+
+    return `
+    <div class="help">
+      <div class="card help-intro">
+        <h2>Sådan regnes prisen – forklaret helt enkelt</h2>
+        <p>Forestil dig, at du skal give karakter for en opgave. Hvis hver lærer bare gættede, ville to lærere give forskellige karakterer. Derfor har man en <b>bedømmelsesskema</b> med faste regler. Sådan virker værktøjet også: <b>AI'en udfylder skemaet, men det er faste regler, der regner størrelsen og prisen ud.</b></p>
+        <div class="flow">
+          <div><span>1</span>AI'en læser teksten og deler den op i små opgaver (user stories)</div>
+          <div><span>2</span>For hver opgave sætter AI'en flueben i en tjekliste og vurderer Lav, Mellem eller Høj</div>
+          <div><span>3</span>Appen tæller, hvor mange områder der er Høj og Mellem</div>
+          <div><span>4</span>En fast regel siger, om opgaven er XS, S, M eller L</div>
+          <div><span>5</span>Størrelse × pris = prisen for opgaven. Alle opgaver lægges sammen</div>
+        </div>
+      </div>
+
+      <div class="card"><h2><span class="hnum">1</span> AI'en deler teksten op</h2>
+        <p>Du indsætter et afsnit fra en analyse – fx “kunden vil have rykkere og et nyt felt på fakturaen”. AI'en laver det om til små, afgrænsede opgaver, der hver kan leveres for sig. Det kaldes <b>user stories</b>.</p>
+        <p>For hver story skriver AI'en også, <b>hvad Business Central allerede kan</b> (standard), og <b>hvad der mangler</b> og skal udvikles. Jo mere standard kan klare, jo billigere.</p>
+      </div>
+
+      <div class="card"><h2><span class="hnum">2</span> Tjeklisten: ${draft.criteria.filter((c) => c.active !== false).length} spørgsmål i ${draft.dimensions.length} fag</h2>
+        <p>Tænk på de ${draft.dimensions.length} <b>dimensioner</b> som skolefag. Hvert fag har nogle spørgsmål – det er <b>BC-kriterierne</b>. AI'en svarer på de spørgsmål, der passer til opgaven, med Lav, Mellem eller Høj.</p>
+        <div class="help-dims">${draft.dimensions.map((d) => `<div><b>${esc(d.name)}</b><span class="muted xs">${draft.criteria.filter((c) => c.dimension === d.id && c.active !== false).length} spørgsmål</span></div>`).join("")}</div>
+        <p class="tip">💡 <b>Et fag får altid sin højeste score.</b> Hvis ét spørgsmål i “Data” er Høj, så er hele “Data” Høj – også selvom de andre er Lav. Det er ligesom en kæde: den er kun så stærk som det svageste led, og opgaven er kun så lille som det sværeste stykke.</p>
+        <p class="muted xs">Fag uden svar tæller som Lav. “Kravklarhed” tæller ikke med i størrelsen – den giver bare en advarsel, hvis teksten er uklar.</p>
+      </div>
+
+      <div class="card"><h2><span class="hnum">3</span> Tæl Høj og Mellem</h2>
+        <p>Nu tæller appen: <b>hvor mange af de ${draft.dimensions.length} fag står på Høj?</b> Og <b>hvor mange står på Mellem?</b> Lav tæller ikke. Det er kun de to tal, der bruges i næste trin.</p>
+      </div>
+
+      <div class="card"><h2><span class="hnum">4</span> Reglen giver størrelsen</h2>
+        <p>Appen tjekker reglerne i denne rækkefølge og stopper ved den første, der passer:</p>
+        <ol class="help-rules">${order.map((k) => `<li><span class="size ${k}">${k}</span> <b>${esc(tiers[k].label)}</b> – hvis ${esc(condText(tiers[k]))}${tiers[k].stdOnly ? " <i>og opgaven kun er standard/opsætning uden kode</i>" : ""}</li>`).join("")}</ol>
+        <p class="muted xs">Passer ingen regel, bliver den ${esc(t.fallback || "L")}.</p>
+        <p class="tip">💡 <b>Hvorfor rækkefølgen?</b> Vi tjekker det store først. Bare ét fag på Høj betyder, at opgaven har et rigtigt svært stykke – så hjælper det ikke, at resten er let. Man tager ikke et gennemsnit.</p>
+        ${t.split?.high?.on ? `<p class="tip warn">✂️ <b>For stor?</b> Har en opgave ${esc(condText(t.split))}, får du en advarsel om at dele den op i mindre opgaver, før den bygges.</p>` : ""}
+      </div>
+
+      <div class="card"><h2><span class="hnum">📦</span> Små opsætninger samles i en pakke</h2>
+        <p>Nogle opgaver er bare små indstillinger i BC – fx at oprette betalingsbetingelser. Det ville være dyrt, hvis hver lille indstilling kostede en hel S. Derfor samler AI'en dem i én <b>konfigurationspakke</b>, og pakken får størrelse efter, <b>hvor mange ting der skal sættes op</b>:</p>
+        <div class="bundle-rules help-b">
+          <div><span class="size XS">XS</span> 1–${b.xsMax} ting</div>
+          <div><span class="size S">S</span> ${b.xsMax + 1}–${b.sMax} ting</div>
+          <div><span class="size M">M</span> ${b.sMax + 1} eller flere</div>
+        </div>
+      </div>
+
+      <div class="card"><h2><span class="hnum">5</span> Fra størrelse til pris</h2>
+        <p>Hver størrelse har en fast pris. Standardpriserne for nye projekter er:</p>
+        <div class="help-prices">${SIZES.map((k) => `<div><span class="size big ${k}">${k}</span><b>${price(k)}</b></div>`).join("")}</div>
+        <p>Prisen for et afsnit er bare <b>antal stories af hver størrelse × prisen</b>, lagt sammen. Eksempel: 2 × S og 1 × M = 2 × ${price("S")} + ${price("M")} = ${money(2 * (draft.defaultPrices?.S ?? 0) + (draft.defaultPrices?.M ?? 0))}</p>
+        <p class="muted xs">Hvert projekt kan have sine egne priser. Du kan også selv ændre størrelsen på en story – så står det tydeligt, at den er sat manuelt.</p>
+      </div>
+
+      <div class="card example"><h2><span class="hnum">✏️</span> Regneeksempel</h2>
+        <p><b>Opgave:</b> “Kunden vil have et nyt felt ‘Kontaktperson’ på debitorkortet, og det skal også stå på fakturaen.”</p>
+        <table class="crit"><thead><tr><th>Spørgsmål (kriterie)</th><th>Fag (dimension)</th><th>Svar</th><th>Hvorfor</th></tr></thead>
+          <tbody>${ex.map((e) => `<tr><td><b>${esc(e.id)}</b> ${esc(crit(e.id).name)}</td><td>${esc(dimName(crit(e.id).dimension))}</td><td>${lv(e.level)}</td><td class="muted">${esc(e.why)}</td></tr>`).join("")}</tbody></table>
+        <p class="mt"><b>Fagenes score</b> (højeste svar i hvert fag):</p>
+        <div class="help-dimres">${draft.dimensions.map((d) => `<span>${esc(d.name)} ${lv(dl[d.id])}</span>`).join("")}</div>
+        <p class="mt"><b>Tæl:</b> ${exHigh} på Høj og ${exMid} på Mellem.</p>
+        <p><b>Regel:</b> ${esc(exRes.rule)}</p>
+        <p class="ex-result">Resultat: <span class="size big ${exRes.size}">${exRes.size}</span> = <b>${price(exRes.size)}</b></p>
+      </div>
+
+      <div class="card"><h2><span>Det tæller <u>ikke</u> med</span></h2>
+        <ul>
+          <li><b>Timer.</b> Størrelsen handler om, hvad der skal bygges og testes – ikke hvor lang tid nogen tror, det tager.</li>
+          <li><b>Hvem der laver det.</b> Om en agent eller et menneske laver opgaven, ændrer ikke størrelsen. Leveranceplanen er kun til information.</li>
+          <li><b>AI'ens mavefornemmelse.</b> AI'en må ikke selv sige S, M eller L. Den svarer kun på spørgsmålene – reglerne gør resten.</li>
+        </ul>
+        <p class="tip">💡 <b>Derfor er det fair:</b> Kunden og vi kan kigge på det samme skema og nå frem til den samme størrelse. Er vi uenige, kan vi pege på præcis hvilket spørgsmål, vi er uenige om.</p>
+      </div>
+    </div>`;
+  };
 
   const tabMeta = () => `
     <div class="card">
@@ -1031,7 +1131,7 @@ function viewSetup() {
   const renderTab = () => {
     main.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === setupTab));
     const body = $("#tabbody");
-    body.innerHTML = { meta: tabMeta, dims: tabDims, rules: tabRules, crit: tabCrit }[setupTab]();
+    body.innerHTML = { help: tabHelp, meta: tabMeta, dims: tabDims, rules: tabRules, crit: tabCrit }[setupTab]();
     grow(body);
     if (setupTab === "crit") {
       applyFilter();
