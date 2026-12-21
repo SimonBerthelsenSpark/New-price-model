@@ -1,6 +1,11 @@
 [build]
   publish = "."
 
+[build.environment]
+  # Kun API-nøglerne er hemmelige. De øvrige værdier står bevidst i koden.
+  SECRETS_SCAN_OMIT_KEYS = "ALLOWED_EMAILS,FIREBASE_PROJECT_ID,LLM_PROVIDER,LLM_MAX_TOKENS,LLM_TEMPERATURE,AZURE_OPENAI_ENDPOINT,AZURE_OPENAI_DEPLOYMENT,AZURE_OPENAI_API_VERSION,OPENAI_MODEL,ANTHROPIC_MODEL"
+  SECRETS_SCAN_OMIT_PATHS = ".env.example,README.md"
+
 [[headers]]
   for = "/*"
   [headers.values]
