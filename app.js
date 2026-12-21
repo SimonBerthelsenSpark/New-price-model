@@ -124,7 +124,7 @@ function calcStory(story) {
     const b = settings.thresholds.bundle || DEFAULT_BUNDLE;
     const bs = items <= b.xsMax ? "XS" : items <= b.sMax ? "S" : "M";
     size = bs; split = false;
-    rule = `Konfigurationspakke med ${items} standardfunktioner → ${bs} (1–${b.xsMax} = XS, ${b.xsMax + 1}–${b.sMax} = S, flere = M)`;
+    rule = `Konfigurationspakke med ${items} standardfunktioner giver ${bs} (1–${b.xsMax} giver XS, ${b.xsMax + 1}–${b.sMax} giver S, flere giver M)`;
   }
   const unclear = info.some((r) => r.c.id === "C29" && r.level !== "LOW") || info.some((r) => r.level === "HIGH");
   return { dims, info, high, mid, size, rule, effective: story.sizeOverride || size, overridden: !!story.sizeOverride, split, unclear };
@@ -156,8 +156,8 @@ function evalTiers(t, high, mid, fit) {
   const tiers = Object.fromEntries((t.tiers || []).map((x) => [x.size, x]));
   const std = ["Standard", "Konfiguration"].includes(fit);
   let size = null, rule;
-  for (const k of SIZE_ORDER) if (tiers[k] && (!tiers[k].stdOnly || std) && condMatch(tiers[k], high, mid)) { size = k; rule = `${high} Høj og ${mid} Mellem${tiers[k].stdOnly ? " · ren standard/konfiguration" : ""} → ${k} (${condText(tiers[k])})`; break; }
-  if (!size) { size = t.fallback || "L"; rule = `${high} Høj og ${mid} Mellem → ${size} (ingen regel matcher – fallback)`; }
+  for (const k of SIZE_ORDER) if (tiers[k] && (!tiers[k].stdOnly || std) && condMatch(tiers[k], high, mid)) { size = k; rule = `${high} Høj og ${mid} Mellem${tiers[k].stdOnly ? " · ren standard/konfiguration" : ""} giver ${k} (${condText(tiers[k])})`; break; }
+  if (!size) { size = t.fallback || "L"; rule = `${high} Høj og ${mid} Mellem giver ${size} (ingen regel matcher – standardvalg)`; }
   const split = !!t.split && condMatch(t.split, high, mid);
   return { size, rule, split };
 }
@@ -204,13 +204,13 @@ PRINCIPPER FOR STØRRELSE (fast):
 LEVERANCEPLAN PR. STORY (fast – påvirker IKKE størrelsen):
 - List i "tasks" de konkrete opgaver, der skal laves for at levere storyen (typisk 3–8): opsætning, AL-udvikling, data, test, dokumentation, afklaring. Skriv dem så konkret, at de kan udføres – nævn BC-sider/objekter.
 - "who" for hver opgave:
-  • "Agent" – kan udføres af en AI-agent alene med lav risiko (fx generere AL-kode til table/page extensions, Configuration Package/RapidStart-data, testcodeunits, testscenarier, Word-layout-udkast, dokumentation og brugervejledning).
-  • "Agent + review" – agenten laver arbejdet, et menneske reviewer og godkender (fx kode i pull request, opsætning i sandbox, datamapping, rettigheder).
-  • "Menneske" – kræver menneskelig dømmekraft, adgang eller ansvar (fx workshops og beslutninger med kunden, opsætning der kræver kundens konti/legitimationsoplysninger, UAT-godkendelse, idriftsættelse i produktion, økonomiske/juridiske valg).
+  - "Agent" – kan udføres af en AI-agent alene med lav risiko (fx generere AL-kode til table/page extensions, Configuration Package/RapidStart-data, testcodeunits, testscenarier, Word-layout-udkast, dokumentation og brugervejledning).
+  - "Agent + review" – agenten laver arbejdet, et menneske reviewer og godkender (fx kode i pull request, opsætning i sandbox, datamapping, rettigheder).
+  - "Menneske" – kræver menneskelig dømmekraft, adgang eller ansvar (fx workshops og beslutninger med kunden, opsætning der kræver kundens konti/legitimationsoplysninger, UAT-godkendelse, idriftsættelse i produktion, økonomiske/juridiske valg).
 - "humanInLoop": hvad et menneske konkret skal godkende, beslutte eller verificere ved opgaven (tom tekst hvis intet).
 
 KONFIGURATIONSPAKKE (fast):
-- Saml alle små, selvstændige opsætningsopgaver i afsnittet (opsætning af én standardfunktion uden kode, uden afhængighed af udvikling, standard UAT) i ÉN story med "bundle": true og titlen "Konfigurationspakke: …". List hver standardfunktion i "bundleItems", og lav en opgave pr. funktion i "tasks".
+- Saml alle små, selvstændige opsætningsopgaver i afsnittet (opsætning af én standardfunktion uden kode, uden afhængighed af udvikling, standard UAT) i ÉN story med "bundle": true og titlen "Konfigurationspakke: …". List hver standardfunktion i "bundleItems" som { feature, setup } – setup skal konkret beskrive, hvad der sættes op, og lav en opgave pr. funktion i "tasks".
 - Opsætning der er større (fx flertrins-godkendelse, omfattende datamigrering) eller hænger sammen med udvikling, laves som egne stories med "bundle": false.
 - Alle andre stories har "bundle": false og tom "bundleItems".
 
@@ -238,7 +238,7 @@ Format:
     {
       "title": "Kort titel",
       "bundle": false,
-      "bundleItems": ["Kun ved konfigurationspakke: én linje pr. standardfunktion, fx Payment Terms"],
+      "bundleItems": [{ "feature": "Kun ved konfigurationspakke: standardfunktionen, fx Payment Terms", "setup": "Hvad der konkret sættes op, fx 3 betalingsbetingelser: netto 8, netto 30, LM+30" }],
       "asA": "rolle",
       "iWant": "hvad",
       "soThat": "hvorfor",
@@ -308,7 +308,7 @@ async function runAnalysis(system, userText, { onStart, onProgress } = {}) {
 const FIELD_DA = {
   summary: "Skriver opsummering af afsnittet",
   title: "Navngiver story", asA: "Formulerer user story", iWant: "Formulerer user story", soThat: "Formulerer user story",
-  acceptanceCriteria: "Skriver acceptkriterier", bundle: "Samler små opsætninger i konfigurationspakke", bundleItems: "Samler små opsætninger i konfigurationspakke", bcFit: "Vurderer fit/gap mod standard BC", bcStandard: "Beskriver hvad standard BC dækker", standardFeatures: "Navngiver standardfunktioner i BC", bcGap: "Beskriver gap – hvad der skal udvikles",
+  acceptanceCriteria: "Skriver acceptkriterier", bundle: "Samler små opsætninger i konfigurationspakke", bundleItems: "Samler små opsætninger i konfigurationspakke", feature: "Samler små opsætninger i konfigurationspakke", setup: "Beskriver hvad der sættes op", bcFit: "Vurderer fit/gap mod standard BC", bcStandard: "Beskriver hvad standard BC dækker", standardFeatures: "Navngiver standardfunktioner i BC", bcGap: "Beskriver gap – hvad der skal udvikles",
   objects: "Finder berørte BC-objekter", criteria: "Vurderer BC-kriterier", id: "Vurderer BC-kriterier", level: "Vurderer BC-kriterier", note: "Begrunder kriterie",
   reason: "Begrunder omfanget", assumptions: "Noterer antagelser",
   tasks: "Planlægger konkrete opgaver", task: "Planlægger konkrete opgaver", type: "Planlægger konkrete opgaver", who: "Fordeler opgaver mellem agent og menneske", humanInLoop: "Markerer hvor mennesket skal ind", openQuestions: "Samler åbne spørgsmål til kunden",
@@ -330,7 +330,7 @@ function readStream(out) {
 }
 function renderProgress(el, st) {
   const sec = Math.round((Date.now() - st.t0) / 1000);
-  const step = (state, label, sub = "") => `<li class="ps ${state}"><span class="pi">${state === "done" ? "✓" : state === "run" ? '<span class="spin"></span>' : state === "err" ? "!" : "·"}</span><div><b>${label}</b>${sub ? `<div class="psub">${sub}</div>` : ""}</div></li>`;
+  const step = (state, label, sub = "") => `<li class="ps ${state}"><span class="pi">${state === "done" ? "" : state === "run" ? '<span class="spin"></span>' : state === "err" ? "!" : "·"}</span><div><b>${label}</b>${sub ? `<div class="psub">${sub}</div>` : ""}</div></li>`;
   const r = st.read;
   const phase = st.phase; // prompt | wait | stream | post | error
   const items = [];
@@ -346,13 +346,13 @@ function renderProgress(el, st) {
     const n = r.titles.length;
     const storyItems = r.titles.map((t, i) => {
       const current = i === n - 1 && phase === "stream" && !r.questions;
-      return `<li class="${current ? "run" : "done"}"><span class="pi">${current ? '<span class="spin"></span>' : "✓"}</span><b>US${String(i + 1).padStart(2, "0")}</b> ${esc(t)}${current ? `<div class="psub">${esc(r.activity)}${r.critInCurrent ? ` · ${r.critInCurrent} kriterier vurderet` : ""}</div>` : ""}</li>`;
+      return `<li class="${current ? "run" : "done"}"><span class="pi">${current ? '<span class="spin"></span>' : ""}</span><b>US${String(i + 1).padStart(2, "0")}</b> ${esc(t)}${current ? `<div class="psub">${esc(r.activity)}${r.critInCurrent ? ` · ${r.critInCurrent} kriterier vurderet` : ""}</div>` : ""}</li>`;
     }).join("");
     items.push(step(r.questions || phase !== "stream" ? "done" : "run", `Nedbryder i user stories <span class="pcount">${n}</span>`, `<ul class="pstories">${storyItems || "<li class='run'><span class='pi'><span class='spin'></span></span>Finder første story…</li>"}</ul>`));
   }
   if (r?.questions) items.push(step(phase === "stream" ? "run" : "done", "Samler åbne spørgsmål til kunden"));
   if (phase === "post" || phase === "done") {
-    items.push(step(phase === "post" ? "run" : "done", "Beregner størrelser og priser", `7 dimensioner pr. story → tier-matrix → projektets priser`));
+    items.push(step(phase === "post" ? "run" : "done", "Beregner størrelser og priser", `7 dimensioner pr. story, regler for størrelse og projektets priser`));
   }
   if (phase === "error") items.push(step("err", "Fejl", esc(st.error)));
   el.innerHTML = `
@@ -469,7 +469,7 @@ async function viewProject(pid) {
   const sum = rows.reduce((a, { t }) => ({ XS: a.XS + (t.XS || 0), S: a.S + t.S, M: a.M + t.M, L: a.L + t.L, count: a.count + t.count, price: a.price + t.price }), { XS: 0, S: 0, M: 0, L: 0, count: 0, price: 0 });
 
   main.innerHTML = `
-  <div class="crumbs"><a href="#/">Projekter</a> › ${esc(p.name)}</div>
+  <div class="crumbs"><a href="#/">Projekter</a> <span class="sep">/</span> ${esc(p.name)}</div>
   <div class="head"><h1>${esc(p.name)}</h1>
     <div class="row"><button class="ghost" id="csv">Eksportér CSV</button><button class="ghost danger" id="delp">Slet projekt</button></div></div>
 
@@ -540,9 +540,9 @@ function exportCsv(p, sections) {
   const lines = [head];
   for (const s of sections) for (const st of s.result?.stories || []) {
     const c = calcStory(st);
-    lines.push([s.title, st.title, st.bundle ? (st.bundleItems || []).join(", ") : "", st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join(" • "), st.bcFit, (st.standardFeatures || []).join(", "), st.bcStandard, st.bcGap,
+    lines.push([s.title, st.title, st.bundle ? bundleList(st).map((x) => `${x.feature}: ${x.setup}`).join("; ") : "", st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join("; "), st.bcFit, (st.standardFeatures || []).join(", "), st.bcStandard, st.bcGap,
       (st.objects || []).join(", "), ...c.dims.map((d) => LVL_DA[d.level]), c.high, c.mid, c.size, c.effective, priceFrom(p.prices, c.effective), st.reason,
-      (Array.isArray(st.tasks) ? st.tasks : []).map((t, i) => `${i + 1}. ${t.task} [${whoOf(t.who).label}]${t.humanInLoop ? ` ✋ ${t.humanInLoop}` : ""}`).join(" | ")]);
+      (Array.isArray(st.tasks) ? st.tasks : []).map((t, i) => `${i + 1}. ${t.task} [${whoOf(t.who).label}]${t.humanInLoop ? ` – godkendes: ${t.humanInLoop}` : ""}`).join(" | ")]);
   }
   const csv = "\ufeff" + lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const a = document.createElement("a");
@@ -566,7 +566,7 @@ async function viewSection(pid, sid) {
   const hasResult = !!s.result;
 
   main.innerHTML = `
-  <div class="crumbs"><a href="#/">Projekter</a> › <a href="#/p/${p.id}">${esc(p.name)}</a> › ${esc(s.title || "Nyt afsnit")}</div>
+  <div class="crumbs"><a href="#/">Projekter</a> <span class="sep">/</span> <a href="#/p/${p.id}">${esc(p.name)}</a> <span class="sep">/</span> ${esc(s.title || "Nyt afsnit")}</div>
   <div class="head"><h1>${esc(s.title || "Nyt afsnit")}</h1>
     ${s.id ? `<button class="ghost danger" id="dels">Slet afsnit</button>` : ""}</div>
 
@@ -575,16 +575,15 @@ async function viewSection(pid, sid) {
     <label>Titel på afsnit<input id="stitle" value="${esc(s.title)}" placeholder="fx 4.2 Salgspriser og rabatter"></label>
     <label class="dropzone" id="dz">
       <input type="file" id="pdf" accept="application/pdf">
-      <span class="dz-icon">📄</span>
       <span><b>Træk en PDF hertil</b> eller klik for at vælge · <span class="muted">eller indsæt teksten direkte herunder</span></span>
     </label>
     <div class="pdfrow">
-      <span class="muted xs" id="pdfinfo">${s.sourceType === "pdf" ? `📄 ${esc(s.fileName)} · sider ${esc(s.pages || "")}` : ""}</span>
+      <span class="muted xs" id="pdfinfo">${s.sourceType === "pdf" ? `PDF: ${esc(s.fileName)} · sider ${esc(s.pages || "")}` : ""}</span>
       <span class="pdfpages">Kun sider <input id="pfrom" type="number" min="1" class="xsinput" placeholder="fra"> – <input id="pto" type="number" min="1" class="xsinput" placeholder="til"></span>
     </div>
     <label>Tekst fra analysen <span class="muted xs" id="charcount">${s.text ? `${s.text.length.toLocaleString("da-DK")} tegn` : ""}</span><textarea id="stext" rows="14" placeholder="Indsæt afsnittet her – fx et kapitel fra kravspecifikationen">${esc(s.text)}</textarea></label>
     <details class="sub"><summary>Avanceret: vis hvad der sendes til AI'en</summary><pre class="prompt">${esc(buildSystemPrompt(p))}</pre></details>
-    <div class="row mt actions-main"><button id="analyze" class="big">${hasResult ? "↻ Analysér igen" : "✦ Analysér"}</button><button class="ghost" id="saves">Gem som kladde</button></div>
+    <div class="row mt actions-main"><button id="analyze" class="big">${hasResult ? "Analysér igen" : "Analysér"}</button><button class="ghost" id="saves">Gem som kladde</button></div>
     <div id="progress" class="progress hidden"></div>
   </details>
 
@@ -611,7 +610,7 @@ async function viewSection(pid, sid) {
       $("#stext").value = r.text;
       s.sourceType = "pdf"; s.fileName = pdfFile.name; s.pages = r.range;
       if (!val("#stitle")) $("#stitle").value = pdfFile.name.replace(/\.pdf$/i, "");
-      $("#pdfinfo").textContent = `📄 ${pdfFile.name} · sider ${r.range} af ${r.pages} – ret gerne teksten til, før du analyserer`;
+      $("#pdfinfo").textContent = `PDF: ${pdfFile.name} · sider ${r.range} af ${r.pages} – ret gerne teksten til, før du analyserer`;
       $("#charcount").textContent = `${r.text.length.toLocaleString("da-DK")} tegn`;
       if (!r.text.replace(/--- Side \d+ ---/g, "").trim()) toast("PDF'en ser ud til at være scannet (ingen tekst). Indsæt teksten manuelt.", "err");
     } catch (err) { $("#pdfinfo").textContent = "Kunne ikke læse PDF: " + err.message; }
@@ -692,18 +691,28 @@ async function viewSection(pid, sid) {
 }
 
 const FITS = [
-  { k: "Standard", cls: "std", icon: "✓", label: "Standard BC", desc: "Virker i standard – kun stamdata og små valg" },
-  { k: "Konfiguration", cls: "cfg", icon: "⚙", label: "Konfiguration", desc: "Standard BC med opsætning – ingen kode" },
-  { k: "Tilpasning", cls: "ext", icon: "✎", label: "Tilpasning", desc: "AL-udvidelse af en standardproces" },
-  { k: "Ny udvikling", cls: "new", icon: "★", label: "Ny udvikling", desc: "Ny funktionalitet uden standardmønster" },
+  { k: "Standard", cls: "std", icon: "", label: "Standard BC", desc: "Virker i standard – kun stamdata og små valg" },
+  { k: "Konfiguration", cls: "cfg", icon: "", label: "Konfiguration", desc: "Standard BC med opsætning – ingen kode" },
+  { k: "Tilpasning", cls: "ext", icon: "", label: "Tilpasning", desc: "AL-udvidelse af en standardproces" },
+  { k: "Ny udvikling", cls: "new", icon: "", label: "Ny udvikling", desc: "Ny funktionalitet uden standardmønster" },
 ];
-const fitOf = (st) => FITS.find((f) => f.k === st.bcFit) || { k: st.bcFit || "Ukendt", cls: "unk", icon: "?", label: st.bcFit || "Ikke angivet", desc: "" };
+const fitOf = (st) => FITS.find((f) => f.k === st.bcFit) || { k: st.bcFit || "Ukendt", cls: "unk", icon: "", label: st.bcFit || "Ikke angivet", desc: "" };
+// Pakkens indhold: [{ feature, setup }] – ældre svar kan være tekststrenge
+function bundleList(st) {
+  const tasks = Array.isArray(st.tasks) ? st.tasks : [];
+  return (Array.isArray(st.bundleItems) ? st.bundleItems : []).map((b) => {
+    if (b && typeof b === "object") return { feature: b.feature || b.name || "", setup: b.setup || b.description || "" };
+    const name = String(b);
+    const t = tasks.find((x) => String(x.task || "").toLowerCase().includes(name.toLowerCase()));
+    return { feature: name, setup: t ? t.task : "" };
+  });
+}
 const isStd = (st) => ["Standard", "Konfiguration"].includes(st.bcFit);
 
 const WHO = {
-  "Agent": { cls: "ag", icon: "🤖", label: "Agent" },
-  "Agent + review": { cls: "ar", icon: "🤖👤", label: "Agent + review" },
-  "Menneske": { cls: "hu", icon: "👤", label: "Menneske" },
+  "Agent": { cls: "ag", icon: "", label: "Agent" },
+  "Agent + review": { cls: "ar", icon: "", label: "Agent + review" },
+  "Menneske": { cls: "hu", icon: "", label: "Menneske" },
 };
 const whoOf = (w) => {
   const k = String(w || "").toLowerCase();
@@ -721,8 +730,8 @@ function tasksTable(st) {
       <td class="muted">${i + 1}</td>
       <td>${esc(t.task)}</td>
       <td><span class="ttype">${esc(t.type || "")}</span></td>
-      <td><span class="who ${w.cls}">${w.icon} ${w.label}</span></td>
-      <td>${t.humanInLoop ? `<span class="hitl">✋ ${esc(t.humanInLoop)}</span>` : '<span class="muted xs">–</span>'}</td>
+      <td><span class="who ${w.cls}">${w.label}</span></td>
+      <td>${t.humanInLoop ? `<span class="hitl">${esc(t.humanInLoop)}</span>` : '<span class="muted xs">–</span>'}</td>
     </tr>`; }).join("")}</tbody>
   </table>`;
 }
@@ -735,10 +744,10 @@ function deliveryOverview(stories) {
   return `
   <div class="card mixcard">
     <div class="head"><h2>Leveranceplan – agenter og mennesker</h2><span class="muted xs">Påvirker ikke størrelse eller pris – fordelingen mellem menneske og agent ændrer ikke storyens scope</span></div>
-    <div class="mixbar">${groups.filter((g) => g.n).map((g) => `<span class="mb ${g.cls}" style="flex:${g.n}">${g.icon} ${g.n}</span>`).join("")}</div>
-    <div class="mixlegend">${groups.map((g) => `<div><span class="who ${g.cls}">${g.icon} ${g.label}</span> <b>${g.n}</b> opgaver · ${Math.round((g.n / all.length) * 100)} %</div>`).join("")}</div>
+    <div class="mixbar">${groups.filter((g) => g.n).map((g) => `<span class="mb ${g.cls}" style="flex:${g.n}">${g.n}</span>`).join("")}</div>
+    <div class="mixlegend">${groups.map((g) => `<div><span class="who ${g.cls}">${g.label}</span> <b>${g.n}</b> opgaver · ${Math.round((g.n / all.length) * 100)} %</div>`).join("")}</div>
     ${checkpoints.length ? `<details class="sub mt"><summary><b>${checkpoints.length} menneskelige kontrolpunkter</b> (human in the loop)</summary>
-      <ul class="cplist">${checkpoints.map((t) => `<li><b>${esc(t.story)}</b> ${esc(t.task)} <div class="hitl">✋ ${esc(t.humanInLoop)}</div></li>`).join("")}</ul></details>` : ""}
+      <ul class="cplist">${checkpoints.map((t) => `<li><b>${esc(t.story)}</b> ${esc(t.task)} <div class="hitl">Godkendes: ${esc(t.humanInLoop)}</div></li>`).join("")}</ul></details>` : ""}
   </div>`;
 }
 
@@ -752,8 +761,8 @@ function fitOverview(p, stories) {
   return `
   <div class="card fitcard">
     <div class="head"><h2>Hvad er standard?</h2><span class="fit-headline"><b>${stdN} af ${stories.length}</b> stories løses med standard Business Central (uden kode)</span></div>
-    <div class="fitbar">${rows.filter((r) => r.n).map((r) => `<span class="fb ${r.cls}" style="flex:${r.n}" title="${esc(r.label)}: ${r.n}">${r.icon} ${r.n}</span>`).join("")}</div>
-    <div class="fitlegend">${rows.map((r) => `<div class="fl ${r.cls} ${r.n ? "" : "zero"}"><span class="fdot">${r.icon}</span><div><b>${esc(r.label)}</b> · ${r.n} ${r.n === 1 ? "story" : "stories"} · ${money(r.price)}<div class="muted xs">${esc(r.desc)}</div></div></div>`).join("")}</div>
+    <div class="fitbar">${rows.filter((r) => r.n).map((r) => `<span class="fb ${r.cls}" style="flex:${r.n}" title="${esc(r.label)}: ${r.n}">${r.n}</span>`).join("")}</div>
+    <div class="fitlegend">${rows.map((r) => `<div class="fl ${r.cls} ${r.n ? "" : "zero"}"><span class="fdot"></span><div><b>${esc(r.label)}</b> · ${r.n} ${r.n === 1 ? "story" : "stories"} · ${money(r.price)}<div class="muted xs">${esc(r.desc)}</div></div></div>`).join("")}</div>
   </div>`;
 }
 
@@ -789,28 +798,32 @@ function renderStory(p, st, i) {
     : raised.length ? raised.map((d) => `${d.name}: ${LVL_DA[d.level]}`).join(" · ")
     : "Alle områder er enkle (Lav)";
   return `
-  <article class="card story fit-${fit.cls}">
+  <article class="card story fit-${fit.cls} ${st.bundle ? "is-bundle" : ""}">
     <header class="st-head">
       <span class="size big ${c.effective}" title="${esc(SIZE_NAMES[c.effective] || c.effective)}">${c.effective}</span>
       <div class="st-title">
-        <div class="st-meta"><span class="fitpill ${fit.cls}">${fit.icon} ${esc(fit.label)}</span>${st.bundle ? `<span class="fitpill pk">📦 Konfigurationspakke</span>` : ""}<span class="muted xs">${esc(st.id)}${c.overridden ? ` · størrelse sat manuelt (beregnet ${c.size})` : ""}</span></div>
+        <div class="st-meta"><span class="fitpill ${fit.cls}">${esc(fit.label)}</span>${st.bundle ? `<span class="fitpill pk">Konfigurationspakke</span>` : ""}<span class="muted xs">${esc(st.id)}${c.overridden ? ` · størrelse sat manuelt (beregnet ${c.size})` : ""}</span></div>
         <h3>${esc(st.title)}</h3>
         <p class="us">Som <b>${esc(st.asA)}</b> vil jeg <b>${esc(st.iWant)}</b>, så <b>${esc(st.soThat)}</b>.</p>
       </div>
       <div class="st-price"><b>${money(priceFrom(p.prices, c.effective))}</b><span class="muted xs">${esc(SIZE_NAMES[c.effective] || "")}</span></div>
     </header>
 
-    ${c.split ? `<div class="warnbox">✂️ <b>${esc(settings.thresholds.split?.label || "Opdelingsregel")}:</b> ${esc(settings.thresholds.split?.note || "del storyen op før build")}.</div>` : ""}
-    ${c.unclear ? `<div class="warnbox">❓ Kravet er ikke helt afklaret – afklar det, før størrelsen låses.</div>` : ""}
+    ${c.split ? `<div class="warnbox"><b>${esc(settings.thresholds.split?.label || "Opdelingsregel")}:</b> ${esc(settings.thresholds.split?.note || "del storyen op før build")}.</div>` : ""}
+    ${c.unclear ? `<div class="warnbox"><b>Uafklaret:</b> Kravet er ikke helt afklaret – afklar det, før størrelsen låses.</div>` : ""}
 
-    ${st.bundle ? `<div class="bundlebox"><b>Samler ${(st.bundleItems || []).length} små opsætninger:</b><div class="chips">${(st.bundleItems || []).map((b) => `<span class="chip stdchip">${esc(b)}</span>`).join("")}</div></div>` : ""}
+    ${st.bundle ? (() => { const bl = bundleList(st); return `<div class="bundlebox">
+      <div class="bb-head"><b>Indhold i konfigurationspakken</b><span>${bl.length} standardfunktioner samlet i én leverance – prissat samlet som ${c.effective}</span></div>
+      <table class="bundletab"><thead><tr><th>#</th><th>Standardfunktion i BC</th><th>Hvad der sættes op</th></tr></thead>
+      <tbody>${bl.map((x, j) => `<tr><td class="muted">${j + 1}</td><td><b>${esc(x.feature)}</b></td><td>${esc(x.setup) || '<span class="muted">–</span>'}</td></tr>`).join("")}</tbody></table>
+    </div>`; })() : ""}
 
-    <div class="stdgap">
-      <div class="sg std"><h4>✓ Det klarer standard BC</h4>
+    <div class="stdgap ${st.bundle ? "hidden" : ""}">
+      <div class="sg std"><h4>Det klarer standard BC</h4>
         <p>${esc(st.bcStandard) || '<span class="muted">–</span>'}</p>
         ${st.standardFeatures?.length ? `<div class="chips">${st.standardFeatures.map((o) => `<span class="chip stdchip">${esc(o)}</span>`).join("")}</div>` : ""}
       </div>
-      <div class="sg gap ${st.bcGap || st.objects?.length ? "" : "none"}"><h4>✎ Det skal udvikles</h4>
+      <div class="sg gap ${st.bcGap || st.objects?.length ? "" : "none"}"><h4>Det skal udvikles</h4>
         ${st.bcGap || st.objects?.length ? `<p>${esc(st.bcGap || "")}</p>${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}` : `<p class="muted">Intet – løses uden kode.</p>`}
       </div>
     </div>
@@ -825,7 +838,7 @@ function renderStory(p, st, i) {
 
     <details class="fold">
       <summary>Leveranceplan <span class="cnt">${tasks.length} opgaver</span>
-        <span class="mini-mix">${Object.values(WHO).map((w) => { const n = tasks.filter((t) => whoOf(t.who) === w).length; return n ? `<span class="who ${w.cls}">${w.icon} ${n}</span>` : ""; }).join("")}</span></summary>
+        <span class="mini-mix">${Object.values(WHO).map((w) => { const n = tasks.filter((t) => whoOf(t.who) === w).length; return n ? `<span class="who ${w.cls}">${w.label} ${n}</span>` : ""; }).join("")}</span></summary>
       ${tasksTable(st)}
     </details>
 
@@ -887,7 +900,7 @@ function viewSetup() {
 
   main.innerHTML = `
   <div class="setup-bar">
-    <div class="sb-title"><h1>Opsætning</h1><span class="dirty hidden" id="dirty">● Ikke gemte ændringer</span></div>
+    <div class="sb-title"><h1>Opsætning</h1><span class="dirty hidden" id="dirty">Ikke gemte ændringer</span></div>
     <div class="row">
       <button class="ghost danger sm" id="resetall" title="Erstatter og gemmer hele opsætningen med standardmodellen">Nulstil alt til ny model</button>
       <button class="ghost sm" id="reset">Indlæs standard</button>
@@ -948,7 +961,7 @@ function viewSetup() {
         <p>Hver story vurderes på konkrete, observerbare kriterier – fx antal sider og rapporter, nye felter og tabeller, indgreb i bogføring, integrationer og hvor meget standard BC dækker. Hvert kriterie får niveauet <b>Lav, Mellem eller Høj</b> ud fra faste beskrivelser.</p>
         <p>Kriterierne er grupperet i ${draft.dimensions.length} dimensioner:</p>
         <div class="help-dims">${draft.dimensions.map((d) => `<div><b>${esc(d.name)}</b><span class="muted xs">${draft.criteria.filter((c) => c.dimension === d.id && c.active !== false).length} kriterier</span></div>`).join("")}</div>
-        <p class="tip">💡 <b>En dimension får det højeste niveau blandt sine kriterier.</b> Hvis ét kriterie under Data er Høj, er Data Høj – selvom de øvrige er Lav. Det mest krævende element afgør omfanget.</p>
+        <p class="tip"><b>En dimension får det højeste niveau blandt sine kriterier.</b> Hvis ét kriterie under Data er Høj, er Data Høj – selvom de øvrige er Lav. Det mest krævende element afgør omfanget.</p>
         <p class="muted xs">Dimensioner uden relevante kriterier tæller som Lav. Kravklarhed indgår ikke i størrelsen, men giver en advarsel, hvis kravet bør afklares, før størrelsen låses.</p>
       </div>
 
@@ -960,11 +973,11 @@ function viewSetup() {
         <p>Reglerne tjekkes i denne rækkefølge, og den første, der passer, bestemmer størrelsen:</p>
         <ol class="help-rules">${order.map((k) => `<li><span class="size ${k}">${k}</span> <b>${esc(tiers[k].label)}</b> – ${esc(condText(tiers[k]))}${tiers[k].stdOnly ? " <i>og storyen er ren standard/opsætning uden kode</i>" : ""}</li>`).join("")}</ol>
         <p class="muted xs">Hvis ingen regel passer, bliver storyen ${esc(t.fallback || "L")}.</p>
-        <p class="tip">💡 <b>Det højeste niveau afgør – ikke et gennemsnit.</b> Én dimension på Høj betyder, at storyen indeholder et reelt komplekst element, og det opvejes ikke af, at resten er simpelt.</p>
-        ${t.split?.high?.on ? `<p class="tip warn">✂️ <b>Opdeling:</b> Har en story ${esc(condText(t.split))}, markeres den med en anbefaling om at dele den op i mindre stories før udvikling.</p>` : ""}
+        <p class="tip"><b>Det højeste niveau afgør – ikke et gennemsnit.</b> Én dimension på Høj betyder, at storyen indeholder et reelt komplekst element, og det opvejes ikke af, at resten er simpelt.</p>
+        ${t.split?.high?.on ? `<p class="tip warn"><b>Opdeling:</b> Har en story ${esc(condText(t.split))}, markeres den med en anbefaling om at dele den op i mindre stories før udvikling.</p>` : ""}
       </div>
 
-      <div class="card"><h2><span class="hnum">📦</span> Konfigurationspakke for små opsætninger</h2>
+      <div class="card"><h2>Konfigurationspakke for små opsætninger</h2>
         <p>Mindre opsætningsopgaver i standard BC – fx betalingsbetingelser, rykkere eller varekategorier – samles i én konfigurationspakke pr. afsnit i stedet for at blive prissat hver for sig. Pakkens størrelse afhænger af <b>antallet af standardfunktioner, der skal opsættes</b>:</p>
         <div class="bundle-rules help-b">
           <div><span class="size XS">XS</span> 1–${b.xsMax} standardfunktioner</div>
@@ -981,7 +994,7 @@ function viewSetup() {
         <p class="muted xs">Priserne kan tilpasses pr. projekt. En konsulent kan overstyre størrelsen på en story; det vises tydeligt, at størrelsen er sat manuelt, og hvad den beregnede størrelse var.</p>
       </div>
 
-      <div class="card example"><h2><span class="hnum">✏️</span> Eksempel</h2>
+      <div class="card example"><h2>Eksempel</h2>
         <p><b>Krav:</b> “Der skal være et nyt felt ‘Kontaktperson’ på debitorkortet, og det skal også fremgå af salgsfakturaen.”</p>
         <table class="crit"><thead><tr><th>Kriterie</th><th>Dimension</th><th>Niveau</th><th>Begrundelse</th></tr></thead>
           <tbody>${ex.map((e) => `<tr><td><b>${esc(e.id)}</b> ${esc(crit(e.id).name)}</td><td>${esc(dimName(crit(e.id).dimension))}</td><td>${lv(e.level)}</td><td class="muted">${esc(e.why)}</td></tr>`).join("")}</tbody></table>
@@ -998,7 +1011,7 @@ function viewSetup() {
           <li><b>Hvem der udfører opgaven.</b> Fordelingen mellem AI-agenter og konsulenter ændrer ikke størrelsen. Leveranceplanen er til planlægning, ikke prissætning.</li>
           <li><b>AI'ens egen vurdering af størrelse.</b> AI'en angiver kun niveauer på kriterierne med begrundelse. Størrelsen beregnes af reglerne.</li>
         </ul>
-        <p class="tip">💡 <b>Gennemsigtighed:</b> Hver størrelse kan føres tilbage til konkrete kriterier og begrundelser. Er der uenighed om en story, drøfter man det enkelte kriterie – ikke prisen som helhed.</p>
+        <p class="tip"><b>Gennemsigtighed:</b> Hver størrelse kan føres tilbage til konkrete kriterier og begrundelser. Er der uenighed om en story, drøfter man det enkelte kriterie – ikke prisen som helhed.</p>
       </div>
     </div>`;
   };
@@ -1036,7 +1049,7 @@ function viewSetup() {
           <label class="switch sm" title="Brug betingelsen"><input type="checkbox" data-f="${base}.${k}.on" data-rerender ${c.on ? "checked" : ""}><span></span></label>
           <input type="number" min="0" max="7" class="rng" data-f="${base}.${k}.min" data-num data-rerender value="${c.min ?? 0}" ${c.on ? "" : "disabled"}>
           <span class="dash">–</span>
-          <input type="number" min="0" max="7" class="rng" placeholder="∞" data-f="${base}.${k}.max" data-numnull data-rerender value="${c.max ?? ""}" ${c.on ? "" : "disabled"}>
+          <input type="number" min="0" max="7" class="rng" placeholder="maks" data-f="${base}.${k}.max" data-numnull data-rerender value="${c.max ?? ""}" ${c.on ? "" : "disabled"}>
         </div>
         <div class="muted xs">${c.on ? esc(rangeText(c, title)) : "ignoreres"}</div>
       </td>`;
@@ -1055,7 +1068,7 @@ function viewSetup() {
         if (h + m > n) { rows += `<td class="hm-na"></td>`; continue; }
         const r = evalTiers(draft.thresholds, h, m);
         const fb = !(draft.thresholds.tiers || []).some((t) => condMatch(t, h, m));
-        rows += `<td class="hm ${r.size}${r.split ? " hm-split" : ""}${fb ? " hm-fb" : ""}" title="${h} Høj, ${m} Mellem → ${r.size}${r.split ? " · opdel" : ""}${fb ? " · fallback" : ""}">${r.size}${r.split ? "<i>÷</i>" : ""}</td>`;
+        rows += `<td class="hm ${r.size}${r.split ? " hm-split" : ""}${fb ? " hm-fb" : ""}" title="${h} Høj, ${m} Mellem giver ${r.size}${r.split ? " · opdel" : ""}${fb ? " · fallback" : ""}">${r.size}${r.split ? "<i></i>" : ""}</td>`;
       }
       rows += `</tr>`;
     }
@@ -1070,7 +1083,7 @@ function viewSetup() {
     for (let h = 0; h <= n; h++) for (let m = 0; m + h <= n; m++) if (!(t.tiers || []).some((x) => condMatch(x, h, m))) gaps.push(`${h}H/${m}M`);
     return `
     <div class="card">
-      <div class="head"><div><h2>Tier-matrix</h2><p class="muted" style="margin:0">Antal af de ${n} dimensioner på <b>Høj</b> og <b>Mellem</b>. Reglerne tjekkes i rækkefølgen L → M → XS → S – første match vinder.</p></div></div>
+      <div class="head"><div><h2>Tier-matrix</h2><p class="muted" style="margin:0">Antal af de ${n} dimensioner på <b>Høj</b> og <b>Mellem</b>. Reglerne tjekkes i rækkefølgen L, M, XS, S – første match vinder.</p></div></div>
       <table class="tiermx">
         <thead><tr><th class="tm-size">Størrelse</th><th>Antal <span class="lvl HIGH">Høj</span></th><th class="opcell"></th><th>Antal <span class="lvl MID">Mellem</span></th></tr></thead>
         <tbody>
@@ -1088,7 +1101,7 @@ function viewSetup() {
           </tr>`).join("")}
           <tr class="tm-row tm-split">
             <td class="tm-size">
-              <div class="tm-head"><span class="size big split">÷</span>
+              <div class="tm-head"><span class="size big split">Del</span>
                 <div class="tm-names"><input class="plain strong" data-f="thresholds.split.label" value="${esc(t.split.label)}">
                 <input class="plain scope" data-f="thresholds.split.note" value="${esc(t.split.note)}"></div></div>
               <div class="tm-rule">Advarsel ved: <b>${esc(condText(t.split))}</b></div>
@@ -1100,12 +1113,12 @@ function viewSetup() {
       <div class="tm-foot">
         <label class="inline">Hvis ingen regel matcher, brug
           <select data-f="thresholds.fallback" data-rerender>${SIZES.map((k) => `<option ${t.fallback === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
-        ${gaps.length ? `<span class="warnpill">${gaps.length} kombination(er) rammer ingen regel → ${esc(t.fallback)}: ${esc(gaps.slice(0, 6).join(", "))}${gaps.length > 6 ? " …" : ""}</span>` : `<span class="okpill">Alle kombinationer er dækket</span>`}
+        ${gaps.length ? `<span class="warnpill">${gaps.length} kombination(er) rammer ingen regel og bliver ${esc(t.fallback)}: ${esc(gaps.slice(0, 6).join(", "))}${gaps.length > 6 ? " …" : ""}</span>` : `<span class="okpill">Alle kombinationer er dækket</span>`}
       </div>
     </div>
 
     <div class="card bundlecard">
-      <h2>📦 Konfigurationspakke</h2>
+      <h2>Konfigurationspakke</h2>
       <p class="muted">Små opsætningsopgaver i et afsnit samles af AI'en i én pakke-story. Pakken sizes efter antal standardfunktioner, der skal opsættes – det kan tælles, og det er ikke timer.</p>
       <div class="bundle-rules">
         <div><span class="size big XS">XS</span> 1 – <input type="number" min="1" class="xsinput" data-f="thresholds.bundle.xsMax" data-num data-rerender value="${t.bundle?.xsMax ?? 2}"> standardfunktioner</div>
@@ -1119,7 +1132,7 @@ function viewSetup() {
         <h2>Resultat – alle kombinationer</h2>
         <p class="muted">Rækker = antal dimensioner på Høj, kolonner = antal på Mellem. Vist for stories med udvikling – XS gælder kun Standard/Konfiguration (0/0).</p>
         <table class="heat">${heatmap()}</table>
-        <div class="heat-legend"><span><i class="hm XS"></i>XS</span><span><i class="hm S"></i>S</span><span><i class="hm M"></i>M</span><span><i class="hm L"></i>L</span><span><i class="hm hm-split"></i>÷ opdel</span><span><i class="hm hm-fb"></i>fallback</span></div>
+        <div class="heat-legend"><span><i class="hm XS"></i>XS</span><span><i class="hm S"></i>S</span><span><i class="hm M"></i>M</span><span><i class="hm L"></i>L</span><span><i class="hm hm-split"></i>opdel</span><span><i class="hm hm-fb"></i>fallback</span></div>
       </div>
       <div class="card">
         <h2>Standardpriser for nye projekter</h2>
@@ -1140,7 +1153,7 @@ function viewSetup() {
           ${groups().map((g) => `<option value="${g.id}" ${c.dimension === g.id ? "selected" : ""}>${esc(g.id === "INFO" ? "Info" : g.name)}</option>`).join("")}
         </select>
         <label class="switch" title="Aktiv"><input type="checkbox" data-f="criteria.${i}.active" ${c.active !== false ? "checked" : ""}><span></span></label>
-        <button class="icon" data-delc="${i}" title="Slet kriterie">✕</button>
+        <button class="icon" data-delc="${i}" title="Slet kriterie">Slet</button>
       </div>
       <div class="cr-levels">${LV3.map(([k, n]) => `
         <label class="lvbox l-${k}"><span>${n}</span><textarea class="grow plain" rows="1" data-f="criteria.${i}.${k}">${esc(c[k])}</textarea></label>`).join("")}
@@ -1163,7 +1176,7 @@ function viewSetup() {
       return `
       <section class="cgroup ${collapsed.has(g.id) ? "collapsed" : ""}" id="g-${g.id}">
         <header data-toggle="${g.id}">
-          <span class="chev">▾</span>
+          <span class="chev"></span>
           <div class="cg-title"><b>${esc(g.name)}</b>${dim ? `<div class="cg-scale"><span class="lvl LOW">Lav</span> ${esc(dim.LOW)} <span class="lvl MID">Mellem</span> ${esc(dim.MID)} <span class="lvl HIGH">Høj</span> ${esc(dim.HIGH)}</div>` : ""}</div>
           <span class="count">${rows.length}</span>
           <button class="ghost sm" data-addc="${g.id}">+ Kriterie</button>

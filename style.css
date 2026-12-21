@@ -87,8 +87,8 @@ table.list tbody tr:hover { background: var(--yellow-soft); }
 details > summary { cursor: pointer; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
 details > summary h2 { display: inline; }
-details > summary::before { content: "▸ "; color: var(--muted); }
-details[open] > summary::before { content: "▾ "; }
+details > summary::before { content: ""; display: inline-block; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin: 0 10px 2px 2px; transition: transform .15s; }
+details[open] > summary::before { transform: rotate(45deg); }
 details[open] > summary { margin-bottom: 12px; }
 details.sub { margin: 4px 0; font-size: 13px; color: var(--muted); }
 pre.prompt { white-space: pre-wrap; background: var(--brand-2); border: 1px solid var(--line); border-radius: 7px; padding: 12px; font-size: 12px; max-height: 360px; overflow: auto; color: var(--ink); }
@@ -470,8 +470,8 @@ table.list { border-radius: var(--radius); box-shadow: var(--shadow); }
 .why-line .muted { font-weight: 600; margin-right: 6px; }
 details.fold { border-top: 1px solid var(--line); padding: 2px 0; }
 details.fold > summary { padding: 10px 2px; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; color: var(--ink); }
-details.fold > summary::before { content: "›"; display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; font-size: 16px; }
-details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary::before { margin-right: 6px; }
+
 details.fold[open] > summary { margin-bottom: 4px; }
 details.fold > ul, details.fold > p, details.fold > table, details.fold > h4, details.fold > div { margin-left: 20px; }
 .cnt { font-weight: 500; font-size: 12px; color: var(--muted); background: var(--brand-2); border-radius: 99px; padding: 1px 8px; }
@@ -527,3 +527,29 @@ details.fold > ul, details.fold > p, details.fold > table, details.fold > h4, de
 button.big { padding: 12px 26px; font-size: 15px; }
 .actions-main { gap: 10px; }
 .pdfbox { display: none; }
+
+/* Uden symboler: rene former i stedet */
+.ps.done > .pi, .pstories li.done .pi { background: var(--std); }
+.ps.done > .pi::after, .pstories li.done .pi::after { content: ""; width: 5px; height: 9px; border-right: 2px solid #fff; border-bottom: 2px solid #fff; transform: translateY(-1px) rotate(45deg); }
+.pstories li.done .pi::after { width: 4px; height: 7px; }
+.fdot { width: 12px; height: 12px; border-radius: 3px; margin-top: 3px; }
+.cgroup .chev { width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin: 0 4px 4px 2px; }
+.cgroup.collapsed .chev { transform: rotate(-45deg); margin-bottom: 0; }
+.size.split { font-size: 12px; }
+.size.big.split { font-size: 13px; }
+.hm i { top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); }
+button.icon { font-size: 12px; }
+.crumbs .sep { color: #c9c8bd; margin: 0 4px; }
+.hitl { color: #6b5200; }
+.flow span { margin-bottom: 8px; }
+
+/* Konfigurationspakke – tydeligt indhold */
+.story.is-bundle { background: linear-gradient(#fbfdf9, #fff 120px); }
+.bundlebox { background: #fff; border: 1px solid #cfdfc4; border-radius: 12px; padding: 0; margin-top: 16px; overflow: hidden; color: var(--ink); }
+.bb-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; padding: 10px 14px; background: #eef4ea; color: #34522a; font-size: 13px; }
+.bb-head b { font-size: 14px; }
+table.bundletab td, table.bundletab th { padding: 8px 14px; font-size: 13px; }
+table.bundletab th { background: #fafcf8; }
+table.bundletab tr:last-child td { border-bottom: 0; }
+table.bundletab td:first-child { width: 28px; }
+table.bundletab td:nth-child(2) { width: 34%; }
