@@ -79,13 +79,13 @@ async function handle(req) {
     model = env("ANTHROPIC_MODEL", "claude-sonnet-5-5");
     url = "https://api.anthropic.com/v1/messages";
     headers = { "x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01", "content-type": "application/json" };
-    body = {
-      model, max_tokens: maxTokens, stream: true,
-      system: `${system}\n\nAFLEVERING: Kald værktøjet submit_breakdown præcis én gang med hele resultatet. Skriv ingen tekst udenom.`,
-      messages: [{ role: "user", content: user }],
-      tools: [{ name: "submit_breakdown", description: "Returnér nedbrydningen af afsnittet i user stories.", input_schema: SCHEMA }],
-      tool_choice: { type: "auto" },
-    };
+    const useTools = env("ANTHROPIC_USE_TOOLS") === "1";
+    body = { model, max_tokens: maxTokens, stream: true, system, messages: [{ role: "user", content: user }] };
+    if (useTools) {
+      body.system = `${system}\n\nAFLEVERING: Kald værktøjet submit_breakdown præcis én gang med hele resultatet.`;
+      body.tools = [{ name: "submit_breakdown", description: "Returnér nedbrydningen af afsnittet i user stories.", input_schema: SCHEMA }];
+      body.tool_choice = { type: "auto" };
+    }
     if (temp) body.temperature = Number(temp);
   } else {
     kind = "openai";

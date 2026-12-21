@@ -166,7 +166,9 @@ ${critTable}
 
 For hver story: vælg de kriterier, der er relevante, og angiv niveau LOW, MID eller HIGH ud fra beskrivelserne, med en kort, observerbar begrundelse. Dimensionens niveau bliver det højeste blandt dens kriterier. Vurder altid C25 (dækning i standard), C30 (afhængigheder) og C29 (kravklarhed). Hvis en story får HIGH på 3 eller flere dimensioner, så del den op i mindre stories.
 
-SVAR UDELUKKENDE MED GYLDIG JSON (ingen markdown, ingen tekst udenom) i dette format:
+SVAR UDELUKKENDE MED ÉT GYLDIGT JSON-OBJEKT (ingen markdown, ingen værktøjskald, ingen tekst udenom).
+JSON-regler: "stories" er et array af objekter (aldrig en tekststreng). Brug ALDRIG dobbelte anførselstegn (") inde i tekstværdier – brug ’enkelte’ eller «guillemets» i stedet. Ingen linjeskift inde i tekstværdier.
+Format:
 {
   "summary": "2–4 sætninger om afsnittet og den samlede løsning",
   "stories": [
@@ -576,6 +578,10 @@ async function viewSection(pid, sid) {
       });
       st.raw = raw; st.read = readStream(raw); st.phase = "post"; renderProgress(prog, st);
       const { data: result, repaired } = await parseJson(raw);
+      if (typeof result.stories === "string") { try { result.stories = (await parseJson(result.stories)).data; } catch { result.stories = null; } }
+      if (result.stories && !Array.isArray(result.stories)) result.stories = result.stories.stories || Object.values(result.stories);
+      if (!Array.isArray(result.stories) || !result.stories.length) { const e = new Error("AI'en returnerede ingen user stories i gyldigt format. Prøv igen."); e.raw = raw; throw e; }
+      result.openQuestions = Array.isArray(result.openQuestions) ? result.openQuestions : result.openQuestions ? [String(result.openQuestions)] : [];
       result.stories = (result.stories || []).map((st2, i) => ({ ...st2, id: `US${String(i + 1).padStart(2, "0")}`, sizeOverride: "" }));
       s.result = result; s.model = model;
       await updateDoc(doc(db, "projects", pid, "sections", s.id), { result, model, analyzedAt: serverTimestamp(), updatedAt: serverTimestamp() });
