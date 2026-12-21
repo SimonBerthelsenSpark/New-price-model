@@ -58,7 +58,7 @@ async function loadSettings() {
     metaprompt: d.metaprompt ?? DEFAULT_METAPROMPT,
     dimensions: current && d.dimensions?.length ? d.dimensions : structuredClone(DEFAULT_DIMENSIONS),
     criteria: current && d.criteria?.length ? d.criteria : structuredClone(DEFAULT_CRITERIA),
-    thresholds: { ...DEFAULT_THRESHOLDS, ...(current ? d.thresholds || {} : {}) },
+    thresholds: current && d.thresholds?.tiers?.length ? d.thresholds : structuredClone(DEFAULT_THRESHOLDS),
     defaultPrices: { ...DEFAULT_PRICES, ...(d.defaultPrices || {}) },
   };
 }
@@ -82,15 +82,42 @@ function calcStory(story) {
     d.evidence.push(row);
     if (LVL[row.level] > LVL[d.level]) d.level = row.level;
   }
-  const t = settings.thresholds;
   const high = dims.filter((d) => d.level === "HIGH").length;
   const mid = dims.filter((d) => d.level === "MID").length;
-  let size, rule;
-  if (high >= t.lMinHigh || mid >= t.lMinMid) { size = "L"; rule = `${high} Høj og ${mid} Mellem → L (${t.lMinHigh}+ Høj eller ${t.lMinMid}+ Mellem)`; }
-  else if (mid > t.sMaxMid) { size = "M"; rule = `0 Høj og ${mid} Mellem → M`; }
-  else { size = "S"; rule = `0 Høj og ${mid} Mellem → S (højst ${t.sMaxMid} Mellem)`; }
+  const { size, rule, split } = evalTiers(settings.thresholds, high, mid);
   const unclear = info.some((r) => r.c.id === "C29" && r.level !== "LOW") || info.some((r) => r.level === "HIGH");
-  return { dims, info, high, mid, size, rule, effective: story.sizeOverride || size, overridden: !!story.sizeOverride, split: high >= t.splitMinHigh, unclear };
+  return { dims, info, high, mid, size, rule, effective: story.sizeOverride || size, overridden: !!story.sizeOverride, split, unclear };
+}
+
+const SIZE_ORDER = ["L", "M", "S"];
+const inRange = (v, c) => v >= (Number(c.min) || 0) && (c.max === null || c.max === "" || c.max === undefined || v <= Number(c.max));
+function condMatch(r, high, mid) {
+  const parts = [];
+  if (r.high?.on) parts.push(inRange(high, r.high));
+  if (r.mid?.on) parts.push(inRange(mid, r.mid));
+  if (!parts.length) return false;
+  return r.op === "OR" ? parts.some(Boolean) : parts.every(Boolean);
+}
+function rangeText(c, what) {
+  const max = c.max === null || c.max === "" || c.max === undefined ? null : Number(c.max);
+  const min = Number(c.min) || 0;
+  if (max === null) return `${min}+ ${what}`;
+  if (min === max) return `${min} ${what}`;
+  return min === 0 ? `højst ${max} ${what}` : `${min}–${max} ${what}`;
+}
+function condText(r) {
+  const p = [];
+  if (r.high?.on) p.push(rangeText(r.high, "Høj"));
+  if (r.mid?.on) p.push(rangeText(r.mid, "Mellem"));
+  return p.join(r.op === "OR" ? " eller " : " og ") || "(ingen betingelse)";
+}
+function evalTiers(t, high, mid) {
+  const tiers = Object.fromEntries((t.tiers || []).map((x) => [x.size, x]));
+  let size = null, rule;
+  for (const k of SIZE_ORDER) if (tiers[k] && condMatch(tiers[k], high, mid)) { size = k; rule = `${high} Høj og ${mid} Mellem → ${k} (${condText(tiers[k])})`; break; }
+  if (!size) { size = t.fallback || "L"; rule = `${high} Høj og ${mid} Mellem → ${size} (ingen regel matcher – fallback)`; }
+  const split = !!t.split && condMatch(t.split, high, mid);
+  return { size, rule, split };
 }
 
 function sectionTotals(section, prices) {
@@ -514,7 +541,7 @@ function renderStory(p, st, i) {
       ${st.bcFit ? `<span class="pill ${fitCls}">${esc(st.bcFit)}</span>` : ""}
       <div class="sprice">${money(p.prices?.[c.effective])}</div>
     </div>
-    ${c.split ? `<div class="warnbox"><b>Opdelingsregel:</b> ${c.high} dimensioner på Høj – del storyen op i S/M før build.</div>` : ""}
+    ${c.split ? `<div class="warnbox"><b>${esc(settings.thresholds.split?.label || "Opdelingsregel")}:</b> ${c.high} Høj og ${c.mid} Mellem – ${esc(settings.thresholds.split?.note || "del storyen op før build")}.</div>` : ""}
     ${c.unclear ? `<div class="warnbox">Kravene er ikke fuldt afklaret (C29) – størrelsen bør ikke låses før de er det.</div>` : ""}
     <p class="us">Som <b>${esc(st.asA)}</b> vil jeg <b>${esc(st.iWant)}</b>, så <b>${esc(st.soThat)}</b>.</p>
     <div class="grid2 tight">
@@ -624,23 +651,93 @@ function viewSetup() {
       </table>
     </div>`;
 
+  const condCells = (base, r) => {
+    const cell = (k, title) => {
+      const c = r[k];
+      return `<td class="cond ${c.on ? "" : "off"}">
+        <div class="cond-in">
+          <label class="switch sm" title="Brug betingelsen"><input type="checkbox" data-f="${base}.${k}.on" data-rerender ${c.on ? "checked" : ""}><span></span></label>
+          <input type="number" min="0" max="7" class="rng" data-f="${base}.${k}.min" data-num data-rerender value="${c.min ?? 0}" ${c.on ? "" : "disabled"}>
+          <span class="dash">–</span>
+          <input type="number" min="0" max="7" class="rng" placeholder="∞" data-f="${base}.${k}.max" data-numnull data-rerender value="${c.max ?? ""}" ${c.on ? "" : "disabled"}>
+        </div>
+        <div class="muted xs">${c.on ? esc(rangeText(c, title)) : "ignoreres"}</div>
+      </td>`;
+    };
+    return `${cell("high", "Høj")}
+      <td class="opcell"><select data-f="${base}.op" data-rerender class="op ${r.op}"><option value="AND" ${r.op !== "OR" ? "selected" : ""}>OG</option><option value="OR" ${r.op === "OR" ? "selected" : ""}>ELLER</option></select></td>
+      ${cell("mid", "Mellem")}`;
+  };
+
+  const heatmap = () => {
+    const n = draft.dimensions.length;
+    let rows = "";
+    for (let h = n; h >= 0; h--) {
+      rows += `<tr><th>${h}</th>`;
+      for (let m = 0; m <= n; m++) {
+        if (h + m > n) { rows += `<td class="hm-na"></td>`; continue; }
+        const r = evalTiers(draft.thresholds, h, m);
+        const fb = !(draft.thresholds.tiers || []).some((t) => condMatch(t, h, m));
+        rows += `<td class="hm ${r.size}${r.split ? " hm-split" : ""}${fb ? " hm-fb" : ""}" title="${h} Høj, ${m} Mellem → ${r.size}${r.split ? " · opdel" : ""}${fb ? " · fallback" : ""}">${r.size}${r.split ? "<i>÷</i>" : ""}</td>`;
+      }
+      rows += `</tr>`;
+    }
+    rows += `<tr><th></th>${Array.from({ length: n + 1 }, (_, m) => `<th>${m}</th>`).join("")}</tr>`;
+    return rows;
+  };
+
   const tabRules = () => {
     const t = draft.thresholds;
+    const gaps = [];
+    const n = draft.dimensions.length;
+    for (let h = 0; h <= n; h++) for (let m = 0; m + h <= n; m++) if (!(t.tiers || []).some((x) => condMatch(x, h, m))) gaps.push(`${h}H/${m}M`);
     return `
+    <div class="card">
+      <div class="head"><div><h2>Tier-matrix</h2><p class="muted" style="margin:0">Antal af de ${n} dimensioner på <b>Høj</b> og <b>Mellem</b>. Reglerne tjekkes fra største til mindste (L → M → S) – første match vinder.</p></div></div>
+      <table class="tiermx">
+        <thead><tr><th class="tm-size">Størrelse</th><th>Antal <span class="lvl HIGH">Høj</span></th><th class="opcell"></th><th>Antal <span class="lvl MID">Mellem</span></th></tr></thead>
+        <tbody>
+          ${(t.tiers || []).map((r, i) => `
+          <tr class="tm-row tm-${r.size}">
+            <td class="tm-size">
+              <div class="tm-head"><span class="size big ${r.size}">${r.size}</span>
+                <div class="tm-names"><input class="plain strong" data-f="thresholds.tiers.${i}.label" value="${esc(r.label)}">
+                <input class="plain scope" data-f="thresholds.tiers.${i}.scope" value="${esc(r.scope)}"></div></div>
+              <textarea class="grow plain xs-text" rows="1" data-f="thresholds.tiers.${i}.note">${esc(r.note)}</textarea>
+              <div class="tm-rule">Regel: <b>${esc(condText(r))}</b></div>
+            </td>
+            ${condCells(`thresholds.tiers.${i}`, r)}
+          </tr>`).join("")}
+          <tr class="tm-row tm-split">
+            <td class="tm-size">
+              <div class="tm-head"><span class="size big split">÷</span>
+                <div class="tm-names"><input class="plain strong" data-f="thresholds.split.label" value="${esc(t.split.label)}">
+                <input class="plain scope" data-f="thresholds.split.note" value="${esc(t.split.note)}"></div></div>
+              <div class="tm-rule">Advarsel ved: <b>${esc(condText(t.split))}</b></div>
+            </td>
+            ${condCells("thresholds.split", t.split)}
+          </tr>
+        </tbody>
+      </table>
+      <div class="tm-foot">
+        <label class="inline">Hvis ingen regel matcher, brug
+          <select data-f="thresholds.fallback" data-rerender>${["S", "M", "L"].map((k) => `<option ${t.fallback === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+        ${gaps.length ? `<span class="warnpill">${gaps.length} kombination(er) rammer ingen regel → ${esc(t.fallback)}: ${esc(gaps.slice(0, 6).join(", "))}${gaps.length > 6 ? " …" : ""}</span>` : `<span class="okpill">Alle kombinationer er dækket</span>`}
+      </div>
+    </div>
+
     <div class="grid2">
       <div class="card">
-        <h2>Tier-regler</h2>
-        <p class="muted">Højeste bånd afgør – ikke gennemsnit.</p>
-        <div class="tier t-S"><span class="size big S">S</span><div><b>Small</b><div>0 Høj og højst <input type="number" min="0" class="xsinput" data-f="thresholds.sMaxMid" data-num value="${t.sMaxMid}"> Mellem</div></div></div>
-        <div class="tier t-M"><span class="size big M">M</span><div><b>Medium</b><div>0 Høj og ${t.sMaxMid + 1}–${t.lMinMid - 1} Mellem</div></div></div>
-        <div class="tier t-L"><span class="size big L">L</span><div><b>Large</b><div><input type="number" min="1" class="xsinput" data-f="thresholds.lMinHigh" data-num value="${t.lMinHigh}">+ Høj eller <input type="number" min="1" class="xsinput" data-f="thresholds.lMinMid" data-num value="${t.lMinMid}">+ Mellem</div></div></div>
-        <div class="tier t-split"><span class="size big split">÷</span><div><b>Opdelingsregel</b><div><input type="number" min="1" class="xsinput" data-f="thresholds.splitMinHigh" data-num value="${t.splitMinHigh}">+ Høj → del op i S/M før build</div></div></div>
+        <h2>Resultat – alle kombinationer</h2>
+        <p class="muted">Rækker = antal dimensioner på Høj, kolonner = antal på Mellem. Opdateres når du ændrer reglerne.</p>
+        <table class="heat">${heatmap()}</table>
+        <div class="heat-legend"><span><i class="hm S"></i>S</span><span><i class="hm M"></i>M</span><span><i class="hm L"></i>L</span><span><i class="hm hm-split"></i>÷ opdel</span><span><i class="hm hm-fb"></i>fallback</span></div>
       </div>
       <div class="card">
         <h2>Standardpriser for nye projekter</h2>
         <p class="muted">Hvert projekt har sine egne priser, som du sætter på projektsiden.</p>
         <div class="pricecards">${["S", "M", "L"].map((k) => `
-          <label class="pricecard"><span class="size big ${k}">${k}</span><span class="pc-in"><input inputmode="numeric" data-f="defaultPrices.${k}" data-num value="${draft.defaultPrices[k]}"> kr.</span></label>`).join("")}
+          <label class="pricecard"><span class="size big ${k}">${k}</span><span class="pc-name">${esc((t.tiers || []).find((x) => x.size === k)?.label || k)}</span><span class="pc-in"><input inputmode="numeric" data-f="defaultPrices.${k}" data-num value="${draft.defaultPrices[k]}"> kr.</span></label>`).join("")}
         </div>
       </div>
     </div>`;
@@ -712,7 +809,9 @@ function viewSetup() {
   main.oninput = (e) => {
     const el = e.target, f = el.dataset?.f;
     if (!f) return;
-    const v = el.type === "checkbox" ? el.checked : el.dataset.num !== undefined ? num(el.value) : el.value;
+    const v = el.type === "checkbox" ? el.checked
+      : el.dataset.numnull !== undefined ? (el.value === "" ? null : Math.max(0, num(el.value)))
+      : el.dataset.num !== undefined ? Math.max(0, num(el.value)) : el.value;
     setPath(draft, f, v);
     markDirty();
     if (el.tagName === "TEXTAREA") { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; }
@@ -720,7 +819,7 @@ function viewSetup() {
   };
   main.onchange = (e) => {
     if (e.target.dataset?.rerender !== undefined) { const y = scrollY; renderTab(); scrollTo(0, y); }
-    else if (setupTab === "rules" && e.target.dataset?.num !== undefined) renderTab();
+
   };
   main.onclick = (e) => {
     const t = e.target.closest("button, a, header[data-toggle]");
@@ -758,7 +857,6 @@ function viewSetup() {
     draft.criteria = draft.criteria.filter((c) => String(c.id).trim());
     const ids = draft.criteria.map((c) => String(c.id).trim());
     if (new Set(ids).size !== ids.length) return toast("Kriterie-id'er skal være unikke", "err");
-    draft.thresholds.lMinHigh ||= 1; draft.thresholds.lMinMid ||= 4; draft.thresholds.splitMinHigh ||= 3;
     settings = structuredClone(draft);
     await saveSettings();
     markDirty(false);
@@ -767,13 +865,13 @@ function viewSetup() {
   $("#reset").onclick = (e) => {
     e.stopPropagation();
     if (!confirm("Indlæs standardmodellen i formularen? Den gemmes først, når du trykker Gem.")) return;
-    Object.assign(draft, { metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } });
+    Object.assign(draft, { metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: structuredClone(DEFAULT_THRESHOLDS), defaultPrices: { ...DEFAULT_PRICES } });
     markDirty(); renderTab();
   };
   $("#resetall").onclick = async (e) => {
     e.stopPropagation();
     if (!confirm("Nulstil AL opsætning til den nye twoday-model?\n\nMetaprompt, de 7 dimensioner, de 30 BC-kriterier, tier-regler og standardpriser erstattes og gemmes med det samme. Dine projekter og afsnit røres ikke.")) return;
-    settings = { version: SETTINGS_VERSION, metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
+    settings = { version: SETTINGS_VERSION, metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: structuredClone(DEFAULT_THRESHOLDS), defaultPrices: { ...DEFAULT_PRICES } };
     await saveSettings();
     toast("Opsætningen er nulstillet og gemt");
     viewSetup();

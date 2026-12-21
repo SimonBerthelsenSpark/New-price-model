@@ -69,12 +69,22 @@ export const DEFAULT_CRITERIA = [
   { id: "C29", dimension: "INFO", name: "Kravklarhed", LOW: "Klart beskrevet og kan verificeres", MID: "Enkelte uafklarede punkter", HIGH: "Uklart – kræver workshop før størrelsen kan låses", active: true },
 ];
 
-// Tier-regler (højeste bånd afgør – ikke gennemsnit)
+// Tier-regler (højeste bånd afgør – ikke gennemsnit).
+// Hver størrelse har et interval for antal dimensioner på Høj og på Mellem, koblet med OG/ELLER.
+// Reglerne tjekkes fra største til mindste størrelse (L → M → S); første match vinder, ellers bruges fallback.
+// max = null betyder "ingen øvre grænse". on = false betyder, at betingelsen ignoreres.
 export const DEFAULT_THRESHOLDS = {
-  sMaxMid: 1,      // S: 0 Høj og højst 1 Mellem
-  lMinMid: 4,      // L: 4+ Mellem …
-  lMinHigh: 1,     // … eller 1+ Høj. Ellers M (0 Høj og 2–3 Mellem)
-  splitMinHigh: 3, // 3+ Høj → skal deles op i S/M før build
+  tiers: [
+    { size: "S", label: "Small", scope: "Low scope", note: "Afgrænset, selvstændig funktionalitet der genbruger etablerede mønstre og standard UAT.",
+      high: { on: true, min: 0, max: 0 }, op: "AND", mid: { on: true, min: 0, max: 1 } },
+    { size: "M", label: "Medium", scope: "Core scope", note: "Komplet forretningsflow på tværs af flere entiteter, forgrenet logik eller læsende integration.",
+      high: { on: true, min: 0, max: 0 }, op: "AND", mid: { on: true, min: 2, max: 3 } },
+    { size: "L", label: "Large", scope: "High complexity", note: "Regel-/beregningsmotor, skrivende eller tovejs integration, ny datamodel eller reguleret gate.",
+      high: { on: true, min: 1, max: null }, op: "OR", mid: { on: true, min: 4, max: null } },
+  ],
+  fallback: "L",
+  split: { label: "Opdelingsregel", note: "Del op i S/M før build",
+    high: { on: true, min: 3, max: null }, op: "OR", mid: { on: false, min: 6, max: null } },
 };
 
 export const DEFAULT_PRICES = { S: 7500, M: 22500, L: 52500 };
