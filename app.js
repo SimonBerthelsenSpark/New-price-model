@@ -627,9 +627,9 @@ function critRow(c) {
 async function route() {
   renderNav();
   if (!user) return viewLogin();
-  if (!settings) await loadSettings();
   const h = location.hash || "#/";
   try {
+    if (!settings) await loadSettings();
     let m;
     if (h === "#/setup") viewSetup();
     else if ((m = h.match(/^#\/p\/([^/]+)\/new$/))) await viewSection(m[1], null);
@@ -638,7 +638,7 @@ async function route() {
     else await viewProjects();
   } catch (e) {
     console.error(e);
-    main.innerHTML = `<div class="card err">Fejl: ${esc(e.message)}${e.code === "permission-denied" ? "<br>Din bruger har ikke adgang – tjek Firestore-reglerne." : ""}</div>`;
+    main.innerHTML = `<div class="card err">Fejl: ${esc(e.message)}${e.code === "permission-denied" ? "<br>Firestore afviser din bruger (${esc(user.email)}). Tjek at præcis denne e-mail står i Firestore-reglerne, og at de er publiceret." : ""}</div>`;
   }
   window.scrollTo(0, 0);
 }
