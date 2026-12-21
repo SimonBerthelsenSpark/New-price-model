@@ -260,8 +260,8 @@ function renderProgress(el, st) {
   const items = [];
   items.push(step("done", "Afsnit gemt", esc(st.title)));
   items.push(step("done", "Prompt bygget", `Metaprompt + projektets opdrag + ${settings.dimensions.length} dimensioner + ${settings.criteria.filter((c) => c.active !== false).length} BC-kriterier · ${st.promptChars.toLocaleString("da-DK")} tegn`));
-  items.push(step(phase === "prompt" ? "run" : "done", "Sendt til AI", st.model ? esc(st.model) : "forbinder…"));
-  if (phase !== "prompt") {
+  items.push(step(st.model ? "done" : phase === "error" ? "err" : "run", "Sendt til AI", st.model ? esc(st.model) : phase === "error" ? "AI-tjenesten afviste kaldet" : "forbinder…"));
+  if (phase !== "prompt" && (st.model || phase !== "error")) {
     const reading = phase === "wait" || (phase === "stream" && !r?.summary);
     items.push(step(reading ? "run" : "done", "Læser afsnittet og BC-konteksten", reading ? "Venter på første svar…" : ""));
   }

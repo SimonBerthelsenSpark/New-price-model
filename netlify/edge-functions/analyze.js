@@ -80,9 +80,11 @@ async function handle(req) {
     url = "https://api.anthropic.com/v1/messages";
     headers = { "x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01", "content-type": "application/json" };
     body = {
-      model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }], stream: true,
+      model, max_tokens: maxTokens, stream: true,
+      system: `${system}\n\nAFLEVERING: Kald værktøjet submit_breakdown præcis én gang med hele resultatet. Skriv ingen tekst udenom.`,
+      messages: [{ role: "user", content: user }],
       tools: [{ name: "submit_breakdown", description: "Returnér nedbrydningen af afsnittet i user stories.", input_schema: SCHEMA }],
-      tool_choice: { type: "tool", name: "submit_breakdown" },
+      tool_choice: { type: "auto" },
     };
     if (temp) body.temperature = Number(temp);
   } else {
