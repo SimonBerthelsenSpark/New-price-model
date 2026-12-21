@@ -875,75 +875,77 @@ function viewSetup() {
     return `
     <div class="help">
       <div class="card help-intro">
-        <h2>Sådan regnes prisen – forklaret helt enkelt</h2>
-        <p>Forestil dig, at du skal give karakter for en opgave. Hvis hver lærer bare gættede, ville to lærere give forskellige karakterer. Derfor har man en <b>bedømmelsesskema</b> med faste regler. Sådan virker værktøjet også: <b>AI'en udfylder skemaet, men det er faste regler, der regner størrelsen og prisen ud.</b></p>
+        <h2>Sådan beregnes størrelse og pris</h2>
+        <p>Modellen er bygget, så kunde, konsulent og sælger kan nå frem til <b>samme størrelse og pris ud fra samme kravtekst</b>. AI'en bruges til at læse og vurdere teksten, men selve størrelsen og prisen beregnes af faste, gennemsigtige regler – ikke af AI'en og ikke ud fra timeestimater.</p>
         <div class="flow">
-          <div><span>1</span>AI'en læser teksten og deler den op i små opgaver (user stories)</div>
-          <div><span>2</span>For hver opgave sætter AI'en flueben i en tjekliste og vurderer Lav, Mellem eller Høj</div>
-          <div><span>3</span>Appen tæller, hvor mange områder der er Høj og Mellem</div>
-          <div><span>4</span>En fast regel siger, om opgaven er XS, S, M eller L</div>
-          <div><span>5</span>Størrelse × pris = prisen for opgaven. Alle opgaver lægges sammen</div>
+          <div><span>1</span>Kravteksten deles op i afgrænsede user stories</div>
+          <div><span>2</span>Hver story vurderes på faste BC-kriterier: Lav, Mellem eller Høj</div>
+          <div><span>3</span>Kriterierne samles i ${draft.dimensions.length} dimensioner, og antallet af Høj og Mellem tælles</div>
+          <div><span>4</span>Faste regler giver størrelsen XS, S, M eller L</div>
+          <div><span>5</span>Størrelse × projektets pris = pris pr. story. Summen er prisen</div>
         </div>
       </div>
 
-      <div class="card"><h2><span class="hnum">1</span> AI'en deler teksten op</h2>
-        <p>Du indsætter et afsnit fra en analyse – fx “kunden vil have rykkere og et nyt felt på fakturaen”. AI'en laver det om til små, afgrænsede opgaver, der hver kan leveres for sig. Det kaldes <b>user stories</b>.</p>
-        <p>For hver story skriver AI'en også, <b>hvad Business Central allerede kan</b> (standard), og <b>hvad der mangler</b> og skal udvikles. Jo mere standard kan klare, jo billigere.</p>
+      <div class="card"><h2><span class="hnum">1</span> Fra kravtekst til user stories</h2>
+        <p>Et afsnit fra en analyse eller kravspecifikation deles op i user stories – afgrænsede leverancer, der hver kan bygges, testes og godkendes for sig.</p>
+        <p>For hver story angives <b>hvad standard Business Central dækker</b>, og <b>hvad der eventuelt mangler (gap)</b> og skal udvikles. Jo mere der kan løses med standard og opsætning, jo mindre bliver storyen.</p>
       </div>
 
-      <div class="card"><h2><span class="hnum">2</span> Tjeklisten: ${draft.criteria.filter((c) => c.active !== false).length} spørgsmål i ${draft.dimensions.length} fag</h2>
-        <p>Tænk på de ${draft.dimensions.length} <b>dimensioner</b> som skolefag. Hvert fag har nogle spørgsmål – det er <b>BC-kriterierne</b>. AI'en svarer på de spørgsmål, der passer til opgaven, med Lav, Mellem eller Høj.</p>
-        <div class="help-dims">${draft.dimensions.map((d) => `<div><b>${esc(d.name)}</b><span class="muted xs">${draft.criteria.filter((c) => c.dimension === d.id && c.active !== false).length} spørgsmål</span></div>`).join("")}</div>
-        <p class="tip">💡 <b>Et fag får altid sin højeste score.</b> Hvis ét spørgsmål i “Data” er Høj, så er hele “Data” Høj – også selvom de andre er Lav. Det er ligesom en kæde: den er kun så stærk som det svageste led, og opgaven er kun så lille som det sværeste stykke.</p>
-        <p class="muted xs">Fag uden svar tæller som Lav. “Kravklarhed” tæller ikke med i størrelsen – den giver bare en advarsel, hvis teksten er uklar.</p>
+      <div class="card"><h2><span class="hnum">2</span> Vurdering på ${draft.criteria.filter((c) => c.active !== false).length} BC-kriterier i ${draft.dimensions.length} dimensioner</h2>
+        <p>Hver story vurderes på konkrete, observerbare kriterier – fx antal sider og rapporter, nye felter og tabeller, indgreb i bogføring, integrationer og hvor meget standard BC dækker. Hvert kriterie får niveauet <b>Lav, Mellem eller Høj</b> ud fra faste beskrivelser.</p>
+        <p>Kriterierne er grupperet i ${draft.dimensions.length} dimensioner:</p>
+        <div class="help-dims">${draft.dimensions.map((d) => `<div><b>${esc(d.name)}</b><span class="muted xs">${draft.criteria.filter((c) => c.dimension === d.id && c.active !== false).length} kriterier</span></div>`).join("")}</div>
+        <p class="tip">💡 <b>En dimension får det højeste niveau blandt sine kriterier.</b> Hvis ét kriterie under Data er Høj, er Data Høj – selvom de øvrige er Lav. Det mest krævende element afgør omfanget.</p>
+        <p class="muted xs">Dimensioner uden relevante kriterier tæller som Lav. Kravklarhed indgår ikke i størrelsen, men giver en advarsel, hvis kravet bør afklares, før størrelsen låses.</p>
       </div>
 
-      <div class="card"><h2><span class="hnum">3</span> Tæl Høj og Mellem</h2>
-        <p>Nu tæller appen: <b>hvor mange af de ${draft.dimensions.length} fag står på Høj?</b> Og <b>hvor mange står på Mellem?</b> Lav tæller ikke. Det er kun de to tal, der bruges i næste trin.</p>
+      <div class="card"><h2><span class="hnum">3</span> Optælling</h2>
+        <p>Der tælles, <b>hvor mange af de ${draft.dimensions.length} dimensioner der står på Høj</b>, og <b>hvor mange der står på Mellem</b>. Lav tæller ikke. Kun disse to tal bruges til at bestemme størrelsen.</p>
       </div>
 
-      <div class="card"><h2><span class="hnum">4</span> Reglen giver størrelsen</h2>
-        <p>Appen tjekker reglerne i denne rækkefølge og stopper ved den første, der passer:</p>
-        <ol class="help-rules">${order.map((k) => `<li><span class="size ${k}">${k}</span> <b>${esc(tiers[k].label)}</b> – hvis ${esc(condText(tiers[k]))}${tiers[k].stdOnly ? " <i>og opgaven kun er standard/opsætning uden kode</i>" : ""}</li>`).join("")}</ol>
-        <p class="muted xs">Passer ingen regel, bliver den ${esc(t.fallback || "L")}.</p>
-        <p class="tip">💡 <b>Hvorfor rækkefølgen?</b> Vi tjekker det store først. Bare ét fag på Høj betyder, at opgaven har et rigtigt svært stykke – så hjælper det ikke, at resten er let. Man tager ikke et gennemsnit.</p>
-        ${t.split?.high?.on ? `<p class="tip warn">✂️ <b>For stor?</b> Har en opgave ${esc(condText(t.split))}, får du en advarsel om at dele den op i mindre opgaver, før den bygges.</p>` : ""}
+      <div class="card"><h2><span class="hnum">4</span> Regler for størrelse</h2>
+        <p>Reglerne tjekkes i denne rækkefølge, og den første, der passer, bestemmer størrelsen:</p>
+        <ol class="help-rules">${order.map((k) => `<li><span class="size ${k}">${k}</span> <b>${esc(tiers[k].label)}</b> – ${esc(condText(tiers[k]))}${tiers[k].stdOnly ? " <i>og storyen er ren standard/opsætning uden kode</i>" : ""}</li>`).join("")}</ol>
+        <p class="muted xs">Hvis ingen regel passer, bliver storyen ${esc(t.fallback || "L")}.</p>
+        <p class="tip">💡 <b>Det højeste niveau afgør – ikke et gennemsnit.</b> Én dimension på Høj betyder, at storyen indeholder et reelt komplekst element, og det opvejes ikke af, at resten er simpelt.</p>
+        ${t.split?.high?.on ? `<p class="tip warn">✂️ <b>Opdeling:</b> Har en story ${esc(condText(t.split))}, markeres den med en anbefaling om at dele den op i mindre stories før udvikling.</p>` : ""}
       </div>
 
-      <div class="card"><h2><span class="hnum">📦</span> Små opsætninger samles i en pakke</h2>
-        <p>Nogle opgaver er bare små indstillinger i BC – fx at oprette betalingsbetingelser. Det ville være dyrt, hvis hver lille indstilling kostede en hel S. Derfor samler AI'en dem i én <b>konfigurationspakke</b>, og pakken får størrelse efter, <b>hvor mange ting der skal sættes op</b>:</p>
+      <div class="card"><h2><span class="hnum">📦</span> Konfigurationspakke for små opsætninger</h2>
+        <p>Mindre opsætningsopgaver i standard BC – fx betalingsbetingelser, rykkere eller varekategorier – samles i én konfigurationspakke pr. afsnit i stedet for at blive prissat hver for sig. Pakkens størrelse afhænger af <b>antallet af standardfunktioner, der skal opsættes</b>:</p>
         <div class="bundle-rules help-b">
-          <div><span class="size XS">XS</span> 1–${b.xsMax} ting</div>
-          <div><span class="size S">S</span> ${b.xsMax + 1}–${b.sMax} ting</div>
+          <div><span class="size XS">XS</span> 1–${b.xsMax} standardfunktioner</div>
+          <div><span class="size S">S</span> ${b.xsMax + 1}–${b.sMax} standardfunktioner</div>
           <div><span class="size M">M</span> ${b.sMax + 1} eller flere</div>
         </div>
+        <p class="muted xs">Hver standardfunktion fremgår stadig af pakkens leveranceplan, så det er tydeligt, hvad der leveres.</p>
       </div>
 
-      <div class="card"><h2><span class="hnum">5</span> Fra størrelse til pris</h2>
-        <p>Hver størrelse har en fast pris. Standardpriserne for nye projekter er:</p>
+      <div class="card"><h2><span class="hnum">5</span> Pris</h2>
+        <p>Hver størrelse har en fast pris pr. projekt. Standardpriserne for nye projekter er:</p>
         <div class="help-prices">${SIZES.map((k) => `<div><span class="size big ${k}">${k}</span><b>${price(k)}</b></div>`).join("")}</div>
-        <p>Prisen for et afsnit er bare <b>antal stories af hver størrelse × prisen</b>, lagt sammen. Eksempel: 2 × S og 1 × M = 2 × ${price("S")} + ${price("M")} = ${money(2 * (draft.defaultPrices?.S ?? 0) + (draft.defaultPrices?.M ?? 0))}</p>
-        <p class="muted xs">Hvert projekt kan have sine egne priser. Du kan også selv ændre størrelsen på en story – så står det tydeligt, at den er sat manuelt.</p>
+        <p>Prisen for et afsnit er <b>antal stories pr. størrelse × prisen</b>. Eksempel: 2 × S og 1 × M = 2 × ${price("S")} + ${price("M")} = ${money(2 * (draft.defaultPrices?.S ?? 0) + (draft.defaultPrices?.M ?? 0))}</p>
+        <p class="muted xs">Priserne kan tilpasses pr. projekt. En konsulent kan overstyre størrelsen på en story; det vises tydeligt, at størrelsen er sat manuelt, og hvad den beregnede størrelse var.</p>
       </div>
 
-      <div class="card example"><h2><span class="hnum">✏️</span> Regneeksempel</h2>
-        <p><b>Opgave:</b> “Kunden vil have et nyt felt ‘Kontaktperson’ på debitorkortet, og det skal også stå på fakturaen.”</p>
-        <table class="crit"><thead><tr><th>Spørgsmål (kriterie)</th><th>Fag (dimension)</th><th>Svar</th><th>Hvorfor</th></tr></thead>
+      <div class="card example"><h2><span class="hnum">✏️</span> Eksempel</h2>
+        <p><b>Krav:</b> “Der skal være et nyt felt ‘Kontaktperson’ på debitorkortet, og det skal også fremgå af salgsfakturaen.”</p>
+        <table class="crit"><thead><tr><th>Kriterie</th><th>Dimension</th><th>Niveau</th><th>Begrundelse</th></tr></thead>
           <tbody>${ex.map((e) => `<tr><td><b>${esc(e.id)}</b> ${esc(crit(e.id).name)}</td><td>${esc(dimName(crit(e.id).dimension))}</td><td>${lv(e.level)}</td><td class="muted">${esc(e.why)}</td></tr>`).join("")}</tbody></table>
-        <p class="mt"><b>Fagenes score</b> (højeste svar i hvert fag):</p>
+        <p class="mt"><b>Niveau pr. dimension</b> (højeste kriterie):</p>
         <div class="help-dimres">${draft.dimensions.map((d) => `<span>${esc(d.name)} ${lv(dl[d.id])}</span>`).join("")}</div>
-        <p class="mt"><b>Tæl:</b> ${exHigh} på Høj og ${exMid} på Mellem.</p>
+        <p class="mt"><b>Optælling:</b> ${exHigh} Høj og ${exMid} Mellem.</p>
         <p><b>Regel:</b> ${esc(exRes.rule)}</p>
         <p class="ex-result">Resultat: <span class="size big ${exRes.size}">${exRes.size}</span> = <b>${price(exRes.size)}</b></p>
       </div>
 
-      <div class="card"><h2><span>Det tæller <u>ikke</u> med</span></h2>
+      <div class="card"><h2><span>Hvad indgår ikke i størrelsen</span></h2>
         <ul>
-          <li><b>Timer.</b> Størrelsen handler om, hvad der skal bygges og testes – ikke hvor lang tid nogen tror, det tager.</li>
-          <li><b>Hvem der laver det.</b> Om en agent eller et menneske laver opgaven, ændrer ikke størrelsen. Leveranceplanen er kun til information.</li>
-          <li><b>AI'ens mavefornemmelse.</b> AI'en må ikke selv sige S, M eller L. Den svarer kun på spørgsmålene – reglerne gør resten.</li>
+          <li><b>Timer og estimater.</b> Størrelsen afspejler, hvad der skal bygges og verificeres – ikke hvor lang tid det forventes at tage.</li>
+          <li><b>Hvem der udfører opgaven.</b> Fordelingen mellem AI-agenter og konsulenter ændrer ikke størrelsen. Leveranceplanen er til planlægning, ikke prissætning.</li>
+          <li><b>AI'ens egen vurdering af størrelse.</b> AI'en angiver kun niveauer på kriterierne med begrundelse. Størrelsen beregnes af reglerne.</li>
         </ul>
-        <p class="tip">💡 <b>Derfor er det fair:</b> Kunden og vi kan kigge på det samme skema og nå frem til den samme størrelse. Er vi uenige, kan vi pege på præcis hvilket spørgsmål, vi er uenige om.</p>
+        <p class="tip">💡 <b>Gennemsigtighed:</b> Hver størrelse kan føres tilbage til konkrete kriterier og begrundelser. Er der uenighed om en story, drøfter man det enkelte kriterie – ikke prisen som helhed.</p>
       </div>
     </div>`;
   };
