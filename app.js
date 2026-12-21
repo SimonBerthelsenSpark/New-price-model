@@ -887,7 +887,7 @@ function bindResults(pid, s) {
   }));
 }
 
-let setupTab = "crit";
+let setupTab = "help";
 let setupDirty = false;
 window.addEventListener("beforeunload", (e) => { if (setupDirty) { e.preventDefault(); e.returnValue = ""; } });
 
