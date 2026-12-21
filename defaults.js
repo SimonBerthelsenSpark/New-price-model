@@ -87,4 +87,4 @@ export const DEFAULT_THRESHOLDS = {
     high: { on: true, min: 3, max: null }, op: "OR", mid: { on: false, min: 6, max: null } },
 };
 
-export const DEFAULT_PRICES = { S: 7500, M: 22500, L: 52500 };
+export const DEFAULT_PRICES = { S: 10000, M: 20000, L: 35000 };
