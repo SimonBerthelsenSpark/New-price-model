@@ -570,109 +570,216 @@ function bindResults(pid, s) {
   }));
 }
 
+let setupTab = "crit";
+let setupDirty = false;
+window.addEventListener("beforeunload", (e) => { if (setupDirty) { e.preventDefault(); e.returnValue = ""; } });
+
 function viewSetup() {
-  const t = settings.thresholds;
+  const draft = structuredClone(settings);
+  const collapsed = new Set();
+  let filter = "";
+  setupDirty = false;
+  const tabs = [["meta", "Metaprompt"], ["dims", "Dimensioner"], ["rules", "Regler & priser"], ["crit", "BC-kriterier"]];
+  const LV3 = [["LOW", "Lav"], ["MID", "Mellem"], ["HIGH", "Høj"]];
+  const groups = () => [...draft.dimensions.map((d) => ({ id: d.id, name: d.name })), { id: "INFO", name: "Information – tæller ikke i størrelsen" }];
+
   main.innerHTML = `
-  <div class="head"><h1>Opsætning</h1><div class="row"><button class="ghost danger" id="resetall">Nulstil alt til ny model</button><button class="ghost" id="reset">Nulstil til standard</button><button id="saveset">Gem opsætning</button></div></div>
-
-  <div class="card">
-    <h2>Metaprompt</h2>
-    <p class="muted">Det overordnede opdrag til AI'en. Projektets eget opdrag og metadata lægges oven i. Principperne for størrelse, dimensionerne, kriterierne og JSON-formatet tilføjes automatisk.</p>
-    <textarea id="meta" rows="12">${esc(settings.metaprompt)}</textarea>
+  <div class="setup-bar">
+    <div class="sb-title"><h1>Opsætning</h1><span class="dirty hidden" id="dirty">● Ikke gemte ændringer</span></div>
+    <div class="row">
+      <button class="ghost danger sm" id="resetall" title="Erstatter og gemmer hele opsætningen med standardmodellen">Nulstil alt til ny model</button>
+      <button class="ghost sm" id="reset">Indlæs standard</button>
+      <button id="saveset">Gem opsætning</button>
+    </div>
   </div>
+  <div class="tabs" id="tabs">${tabs.map(([k, n]) => `<button class="tab" data-tab="${k}">${n}</button>`).join("")}</div>
+  <div id="tabbody"></div>`;
 
-  <div class="card">
-    <h2>De 7 dimensioner</h2>
-    <p class="muted">Størrelse defineres af observerbart scope, aldrig af timer. En dimensions niveau er det højeste niveau blandt dens kriterier.</p>
-    <div class="scroll"><table class="setup">
-      <thead><tr><th>Id</th><th>Dimension</th><th>Lav</th><th>Mellem</th><th>Høj</th></tr></thead>
-      <tbody id="drows">${settings.dimensions.map((d) => `<tr>
-        <td><input data-k="id" value="${esc(d.id)}" class="idinput" readonly></td>
-        <td><input data-k="name" value="${esc(d.name)}"></td>
-        <td><textarea data-k="LOW" rows="2">${esc(d.LOW)}</textarea></td>
-        <td><textarea data-k="MID" rows="2">${esc(d.MID)}</textarea></td>
-        <td><textarea data-k="HIGH" rows="2">${esc(d.HIGH)}</textarea></td></tr>`).join("")}</tbody>
-    </table></div>
-  </div>
+  const markDirty = (on = true) => { setupDirty = on; $("#dirty").classList.toggle("hidden", !on); };
+  const grow = (root = main) => root.querySelectorAll("textarea.grow").forEach((t) => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; });
+  const setPath = (obj, path, v) => { const k = path.split("."); let o = obj; for (let i = 0; i < k.length - 1; i++) o = o[k[i]]; o[k.at(-1)] = v; };
 
-  <div class="grid2">
+  const tabMeta = () => `
     <div class="card">
-      <h2>Tier-regler (højeste bånd afgør)</h2>
-      <div class="tiers">
-        <div><span class="size S">S</span> 0 Høj og højst <input id="tS" type="number" min="0" value="${t.sMaxMid}" class="xsinput"> Mellem</div>
-        <div><span class="size M">M</span> 0 Høj og flere Mellem end S tillader, men færre end L-grænsen</div>
-        <div><span class="size L">L</span> <input id="tLh" type="number" min="1" value="${t.lMinHigh}" class="xsinput">+ Høj eller <input id="tLm" type="number" min="1" value="${t.lMinMid}" class="xsinput">+ Mellem</div>
-        <div><span class="size split">÷</span> Opdel i S/M før build ved <input id="tSp" type="number" min="1" value="${t.splitMinHigh}" class="xsinput">+ Høj</div>
+      <h2>Metaprompt</h2>
+      <p class="muted">Det overordnede opdrag til AI'en. Projektets eget opdrag og metadata lægges oven i. Principperne for størrelse, dimensionerne, kriterierne og JSON-formatet tilføjes automatisk og kan ses under "Vis den fulde prompt" på et afsnit.</p>
+      <textarea class="grow mono" data-f="metaprompt" rows="16">${esc(draft.metaprompt)}</textarea>
+    </div>`;
+
+  const tabDims = () => `
+    <div class="card">
+      <h2>De 7 observerbare dimensioner</h2>
+      <p class="muted">Størrelse defineres af observerbart scope, aldrig af timer. En dimensions niveau er det højeste niveau blandt dens BC-kriterier.</p>
+      <table class="rubric">
+        <thead><tr><th>Dimension</th><th class="h-LOW">Lav</th><th class="h-MID">Mellem</th><th class="h-HIGH">Høj</th></tr></thead>
+        <tbody>${draft.dimensions.map((d, i) => {
+          const cs = draft.criteria.filter((c) => c.dimension === d.id);
+          return `<tr>
+            <td class="rd-name"><input class="plain strong" data-f="dimensions.${i}.name" value="${esc(d.name)}">
+              <div class="muted xs">${esc(d.id)} · ${cs.length} kriterier</div>
+              <div class="mini-chips">${cs.map((c) => `<span>${esc(c.id)}</span>`).join("")}</div></td>
+            ${LV3.map(([k]) => `<td class="c-${k}"><textarea class="grow plain" rows="2" data-f="dimensions.${i}.${k}">${esc(d[k])}</textarea></td>`).join("")}
+          </tr>`;
+        }).join("")}</tbody>
+      </table>
+    </div>`;
+
+  const tabRules = () => {
+    const t = draft.thresholds;
+    return `
+    <div class="grid2">
+      <div class="card">
+        <h2>Tier-regler</h2>
+        <p class="muted">Højeste bånd afgør – ikke gennemsnit.</p>
+        <div class="tier t-S"><span class="size big S">S</span><div><b>Small</b><div>0 Høj og højst <input type="number" min="0" class="xsinput" data-f="thresholds.sMaxMid" data-num value="${t.sMaxMid}"> Mellem</div></div></div>
+        <div class="tier t-M"><span class="size big M">M</span><div><b>Medium</b><div>0 Høj og ${t.sMaxMid + 1}–${t.lMinMid - 1} Mellem</div></div></div>
+        <div class="tier t-L"><span class="size big L">L</span><div><b>Large</b><div><input type="number" min="1" class="xsinput" data-f="thresholds.lMinHigh" data-num value="${t.lMinHigh}">+ Høj eller <input type="number" min="1" class="xsinput" data-f="thresholds.lMinMid" data-num value="${t.lMinMid}">+ Mellem</div></div></div>
+        <div class="tier t-split"><span class="size big split">÷</span><div><b>Opdelingsregel</b><div><input type="number" min="1" class="xsinput" data-f="thresholds.splitMinHigh" data-num value="${t.splitMinHigh}">+ Høj → del op i S/M før build</div></div></div>
       </div>
-    </div>
-    <div class="card">
-      <h2>Standardpriser for nye projekter</h2>
-      <div class="prices">${["S", "M", "L"].map((k) => `<label><span class="size ${k}">${k}</span><input id="dp${k}" inputmode="numeric" value="${settings.defaultPrices[k]}"> kr.</label>`).join("")}</div>
-      <p class="muted xs">Hvert projekt har sine egne priser, som du sætter på projektsiden.</p>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="head"><h2>BC-kriterier (${settings.criteria.length}) – konkret evidens pr. dimension</h2><button class="ghost sm" id="addc">+ Tilføj kriterie</button></div>
-    <div class="scroll">
-    <table class="setup">
-      <thead><tr><th>Id</th><th>Dimension</th><th>Kriterie</th><th>Lav</th><th>Mellem</th><th>Høj</th><th>Aktiv</th><th></th></tr></thead>
-      <tbody id="crows">${settings.criteria.map(critRow).join("")}</tbody>
-    </table>
-    </div>
-  </div>`;
-
-  const readRows = (sel, keys) => [...main.querySelectorAll(`${sel} tr`)].map((tr) => {
-    const o = {};
-    for (const k of keys) { const el = tr.querySelector(`[data-k="${k}"]`); o[k] = el.type === "checkbox" ? el.checked : el.value.trim(); }
-    return o;
-  });
-  const readCriteria = () => readRows("#crows", ["id", "dimension", "name", "LOW", "MID", "HIGH", "active"]).filter((c) => c.id);
-
-  $("#addc").onclick = () => {
-    const n = Math.max(0, ...readCriteria().map((c) => Number(c.id.replace(/\D/g, "")) || 0)) + 1;
-    $("#crows").insertAdjacentHTML("beforeend", critRow({ id: `C${String(n).padStart(2, "0")}`, dimension: "LOGIC", name: "", LOW: "", MID: "", HIGH: "", active: true }));
+      <div class="card">
+        <h2>Standardpriser for nye projekter</h2>
+        <p class="muted">Hvert projekt har sine egne priser, som du sætter på projektsiden.</p>
+        <div class="pricecards">${["S", "M", "L"].map((k) => `
+          <label class="pricecard"><span class="size big ${k}">${k}</span><span class="pc-in"><input inputmode="numeric" data-f="defaultPrices.${k}" data-num value="${draft.defaultPrices[k]}"> kr.</span></label>`).join("")}
+        </div>
+      </div>
+    </div>`;
   };
-  $("#crows").onclick = (e) => { if (e.target.matches("[data-delc]")) e.target.closest("tr").remove(); };
 
-  $("#saveset").onclick = async () => {
-    const crit = readCriteria();
-    const ids = crit.map((c) => c.id);
+  const critRowHtml = (c, i) => `
+    <div class="crit-row ${c.active === false ? "off" : ""}" data-row="${i}" data-search="${esc([c.id, c.name, c.LOW, c.MID, c.HIGH].join(" ").toLowerCase())}">
+      <div class="cr-top">
+        <input class="cr-id" data-f="criteria.${i}.id" value="${esc(c.id)}">
+        <input class="cr-name plain strong" data-f="criteria.${i}.name" value="${esc(c.name)}" placeholder="Navn på kriterie">
+        <select class="cr-dim" data-f="criteria.${i}.dimension" data-rerender title="Flyt til dimension">
+          ${groups().map((g) => `<option value="${g.id}" ${c.dimension === g.id ? "selected" : ""}>${esc(g.id === "INFO" ? "Info" : g.name)}</option>`).join("")}
+        </select>
+        <label class="switch" title="Aktiv"><input type="checkbox" data-f="criteria.${i}.active" ${c.active !== false ? "checked" : ""}><span></span></label>
+        <button class="icon" data-delc="${i}" title="Slet kriterie">✕</button>
+      </div>
+      <div class="cr-levels">${LV3.map(([k, n]) => `
+        <label class="lvbox l-${k}"><span>${n}</span><textarea class="grow plain" rows="1" data-f="criteria.${i}.${k}">${esc(c[k])}</textarea></label>`).join("")}
+      </div>
+    </div>`;
+
+  const tabCrit = () => {
+    const active = draft.criteria.filter((c) => c.active !== false).length;
+    return `
+    <div class="crit-toolbar">
+      <input id="cfilter" placeholder="Søg i kriterier – fx bogføring, API, rapport…" value="${esc(filter)}">
+      <span class="muted xs">${active} aktive af ${draft.criteria.length}</span>
+      <button class="ghost sm" id="expandall">Fold alle ud</button>
+      <button class="ghost sm" id="collapseall">Fold alle ind</button>
+    </div>
+    <div class="jump">${groups().map((g) => `<a href="javascript:void 0" data-jump="${g.id}">${esc(g.id === "INFO" ? "Info" : g.name)} <b>${draft.criteria.filter((c) => c.dimension === g.id).length}</b></a>`).join("")}</div>
+    ${groups().map((g) => {
+      const rows = draft.criteria.map((c, i) => [c, i]).filter(([c]) => c.dimension === g.id);
+      const dim = draft.dimensions.find((d) => d.id === g.id);
+      return `
+      <section class="cgroup ${collapsed.has(g.id) ? "collapsed" : ""}" id="g-${g.id}">
+        <header data-toggle="${g.id}">
+          <span class="chev">▾</span>
+          <div class="cg-title"><b>${esc(g.name)}</b>${dim ? `<div class="cg-scale"><span class="lvl LOW">Lav</span> ${esc(dim.LOW)} <span class="lvl MID">Mellem</span> ${esc(dim.MID)} <span class="lvl HIGH">Høj</span> ${esc(dim.HIGH)}</div>` : ""}</div>
+          <span class="count">${rows.length}</span>
+          <button class="ghost sm" data-addc="${g.id}">+ Kriterie</button>
+        </header>
+        <div class="cg-body">${rows.length ? rows.map(([c, i]) => critRowHtml(c, i)).join("") : `<p class="muted xs pad">Ingen kriterier i denne dimension.</p>`}</div>
+      </section>`;
+    }).join("")}`;
+  };
+
+  const applyFilter = () => {
+    const q = filter.trim().toLowerCase();
+    main.querySelectorAll(".crit-row").forEach((r) => r.classList.toggle("hidden", !!q && !r.dataset.search.includes(q)));
+    main.querySelectorAll(".cgroup").forEach((g) => {
+      const any = [...g.querySelectorAll(".crit-row")].some((r) => !r.classList.contains("hidden"));
+      g.classList.toggle("hidden", !!q && !any);
+      if (q) g.classList.remove("collapsed");
+    });
+  };
+
+  const renderTab = () => {
+    main.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === setupTab));
+    const body = $("#tabbody");
+    body.innerHTML = { meta: tabMeta, dims: tabDims, rules: tabRules, crit: tabCrit }[setupTab]();
+    grow(body);
+    if (setupTab === "crit") {
+      applyFilter();
+      $("#cfilter").oninput = (e) => { filter = e.target.value; applyFilter(); };
+    }
+  };
+
+  main.oninput = (e) => {
+    const el = e.target, f = el.dataset?.f;
+    if (!f) return;
+    const v = el.type === "checkbox" ? el.checked : el.dataset.num !== undefined ? num(el.value) : el.value;
+    setPath(draft, f, v);
+    markDirty();
+    if (el.tagName === "TEXTAREA") { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; }
+    if (el.type === "checkbox") el.closest(".crit-row")?.classList.toggle("off", !el.checked);
+  };
+  main.onchange = (e) => {
+    if (e.target.dataset?.rerender !== undefined) { const y = scrollY; renderTab(); scrollTo(0, y); }
+    else if (setupTab === "rules" && e.target.dataset?.num !== undefined) renderTab();
+  };
+  main.onclick = (e) => {
+    const t = e.target.closest("button, a, header[data-toggle]");
+    if (!t) return;
+    if (t.dataset.tab) { setupTab = t.dataset.tab; renderTab(); return; }
+    if (t.dataset.jump) { collapsed.delete(t.dataset.jump); $(`#g-${t.dataset.jump}`).classList.remove("collapsed"); $(`#g-${t.dataset.jump}`).scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    if (t.dataset.addc !== undefined) {
+      e.stopPropagation();
+      const n = Math.max(0, ...draft.criteria.map((c) => Number(String(c.id).replace(/\D/g, "")) || 0)) + 1;
+      draft.criteria.push({ id: `C${String(n).padStart(2, "0")}`, dimension: t.dataset.addc, name: "", LOW: "", MID: "", HIGH: "", active: true });
+      collapsed.delete(t.dataset.addc);
+      markDirty(); const y = scrollY; renderTab(); scrollTo(0, y);
+      main.querySelector(`[data-row="${draft.criteria.length - 1}"] .cr-name`)?.focus();
+      return;
+    }
+    if (t.dataset.delc !== undefined) {
+      const c = draft.criteria[+t.dataset.delc];
+      if (!confirm(`Slet kriterie ${c.id} ${c.name}?`)) return;
+      draft.criteria.splice(+t.dataset.delc, 1);
+      markDirty(); const y = scrollY; renderTab(); scrollTo(0, y);
+      return;
+    }
+    if (t.dataset.toggle) {
+      const g = t.dataset.toggle;
+      collapsed.has(g) ? collapsed.delete(g) : collapsed.add(g);
+      $(`#g-${g}`).classList.toggle("collapsed", collapsed.has(g));
+      return;
+    }
+    if (t.id === "expandall") { collapsed.clear(); main.querySelectorAll(".cgroup").forEach((g) => g.classList.remove("collapsed")); grow(); return; }
+    if (t.id === "collapseall") { groups().forEach((g) => collapsed.add(g.id)); main.querySelectorAll(".cgroup").forEach((g) => g.classList.add("collapsed")); return; }
+  };
+
+  $("#saveset").onclick = async (e) => {
+    e.stopPropagation();
+    draft.criteria = draft.criteria.filter((c) => String(c.id).trim());
+    const ids = draft.criteria.map((c) => String(c.id).trim());
     if (new Set(ids).size !== ids.length) return toast("Kriterie-id'er skal være unikke", "err");
-    settings.metaprompt = val("#meta");
-    settings.dimensions = readRows("#drows", ["id", "name", "LOW", "MID", "HIGH"]);
-    settings.criteria = crit;
-    settings.thresholds = { sMaxMid: num(val("#tS")), lMinHigh: num(val("#tLh")) || 1, lMinMid: num(val("#tLm")) || 4, splitMinHigh: num(val("#tSp")) || 3 };
-    settings.defaultPrices = { S: num(val("#dpS")), M: num(val("#dpM")), L: num(val("#dpL")) };
+    draft.thresholds.lMinHigh ||= 1; draft.thresholds.lMinMid ||= 4; draft.thresholds.splitMinHigh ||= 3;
+    settings = structuredClone(draft);
     await saveSettings();
+    markDirty(false);
     toast("Opsætning gemt");
   };
-  $("#resetall").onclick = async () => {
+  $("#reset").onclick = (e) => {
+    e.stopPropagation();
+    if (!confirm("Indlæs standardmodellen i formularen? Den gemmes først, når du trykker Gem.")) return;
+    Object.assign(draft, { metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } });
+    markDirty(); renderTab();
+  };
+  $("#resetall").onclick = async (e) => {
+    e.stopPropagation();
     if (!confirm("Nulstil AL opsætning til den nye twoday-model?\n\nMetaprompt, de 7 dimensioner, de 30 BC-kriterier, tier-regler og standardpriser erstattes og gemmes med det samme. Dine projekter og afsnit røres ikke.")) return;
     settings = { version: SETTINGS_VERSION, metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
     await saveSettings();
     toast("Opsætningen er nulstillet og gemt");
     viewSetup();
   };
-  $("#reset").onclick = () => {
-    if (!confirm("Nulstil metaprompt, dimensioner, kriterier, regler og standardpriser til standard? (Gemmes først, når du trykker Gem.)")) return;
-    settings = { version: SETTINGS_VERSION, metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
-    viewSetup();
-  };
-}
 
-function critRow(c) {
-  const opts = [...settings.dimensions.map((d) => [d.id, d.name]), ["INFO", "Info (tæller ikke)"]];
-  return `<tr>
-    <td><input data-k="id" value="${esc(c.id)}" class="idinput"></td>
-    <td><select data-k="dimension">${opts.map(([id, n]) => `<option value="${id}" ${c.dimension === id ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></td>
-    <td><textarea data-k="name" rows="2">${esc(c.name)}</textarea></td>
-    <td><textarea data-k="LOW" rows="2">${esc(c.LOW)}</textarea></td>
-    <td><textarea data-k="MID" rows="2">${esc(c.MID)}</textarea></td>
-    <td><textarea data-k="HIGH" rows="2">${esc(c.HIGH)}</textarea></td>
-    <td class="c"><input data-k="active" type="checkbox" ${c.active !== false ? "checked" : ""}></td>
-    <td><button class="ghost sm danger" data-delc>✕</button></td>
-  </tr>`;
+  renderTab();
 }
 
 // ---------- router ----------
@@ -680,6 +787,11 @@ async function route() {
   renderNav();
   if (!user) return viewLogin();
   const h = location.hash || "#/";
+  if (setupDirty && h !== "#/setup") {
+    if (!confirm("Du har ikke gemte ændringer i Opsætning. Forlad siden alligevel?")) { history.replaceState(null, "", "#/setup"); renderNav(); return; }
+    setupDirty = false;
+  }
+  main.oninput = main.onchange = main.onclick = null;
   try {
     if (!settings) await loadSettings();
     let m;
