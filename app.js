@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { DEFAULT_METAPROMPT, DEFAULT_CRITERIA, DEFAULT_THRESHOLDS, DEFAULT_PRICES } from "./defaults.js";
+import { SETTINGS_VERSION, DEFAULT_METAPROMPT, DEFAULT_DIMENSIONS, DEFAULT_CRITERIA, DEFAULT_THRESHOLDS, DEFAULT_PRICES } from "./defaults.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDmF_s1GLJipHQSmjKus7OpoFDHmz0ZeEI",
@@ -19,7 +19,12 @@ const db = getFirestore(fb);
 
 const main = document.getElementById("main");
 const nav = document.getElementById("nav");
-const LV = { S: 1, M: 2, L: 3 };
+const LVL = { LOW: 0, MID: 1, HIGH: 2 };
+const LVL_DA = { LOW: "Lav", MID: "Mellem", HIGH: "Høj" };
+const normLevel = (l) => {
+  const k = String(l || "").trim().toUpperCase();
+  return { S: "LOW", M: "MID", L: "HIGH", LAV: "LOW", MELLEM: "MID", "HØJ": "HIGH" }[k] || (k in LVL ? k : "LOW");
+};
 
 let user = null;
 let settings = null;
@@ -47,10 +52,13 @@ function go(hash) { location.hash = hash; }
 async function loadSettings() {
   const snap = await getDoc(doc(db, "settings", "global"));
   const d = snap.exists() ? snap.data() : {};
+  const current = (d.version || 1) >= SETTINGS_VERSION; // ældre opsætning (point-model) erstattes af dimensionsmodellen
   settings = {
+    version: SETTINGS_VERSION,
     metaprompt: d.metaprompt ?? DEFAULT_METAPROMPT,
-    criteria: d.criteria?.length ? d.criteria : structuredClone(DEFAULT_CRITERIA),
-    thresholds: { ...DEFAULT_THRESHOLDS, ...(d.thresholds || {}) },
+    dimensions: current && d.dimensions?.length ? d.dimensions : structuredClone(DEFAULT_DIMENSIONS),
+    criteria: current && d.criteria?.length ? d.criteria : structuredClone(DEFAULT_CRITERIA),
+    thresholds: { ...DEFAULT_THRESHOLDS, ...(current ? d.thresholds || {} : {}) },
     defaultPrices: { ...DEFAULT_PRICES, ...(d.defaultPrices || {}) },
   };
 }
@@ -62,24 +70,27 @@ async function saveSettings() {
 // ---------- sizing ----------
 function calcStory(story) {
   const crit = Object.fromEntries(settings.criteria.filter((c) => c.active !== false).map((c) => [c.id, c]));
-  const t = settings.thresholds;
-  let pts = 0, lCount = 0;
-  const rows = [];
+  const dims = settings.dimensions.map((d) => ({ ...d, level: "LOW", evidence: [] }));
+  const byId = Object.fromEntries(dims.map((d) => [d.id, d]));
+  const info = [];
   for (const m of story.criteria || []) {
     const c = crit[m.id];
     if (!c) continue;
-    const lv = LV[m.level] || 1;
-    const p = lv * (Number(c.weight) || 1);
-    pts += p;
-    if (m.level === "L") lCount++;
-    rows.push({ ...m, c, p });
+    const row = { ...m, level: normLevel(m.level), c };
+    const d = byId[c.dimension];
+    if (!d) { info.push(row); continue; }
+    d.evidence.push(row);
+    if (LVL[row.level] > LVL[d.level]) d.level = row.level;
   }
-  let size = pts <= t.sMax ? "S" : pts <= t.mMax ? "M" : "L";
-  const why = [`${pts} point (S ≤ ${t.sMax}, M ≤ ${t.mMax})`];
-  if (t.minMIfAnyL && lCount >= 1 && size === "S") { size = "M"; why.push("hævet til M: mindst ét kriterie på L-niveau"); }
-  if (t.lCountForL && lCount >= t.lCountForL && size !== "L") { size = "L"; why.push(`hævet til L: ${lCount} kriterier på L-niveau`); }
-  const effective = story.sizeOverride || size;
-  return { pts, size, effective, rows, why, split: pts > t.splitAbove, overridden: !!story.sizeOverride };
+  const t = settings.thresholds;
+  const high = dims.filter((d) => d.level === "HIGH").length;
+  const mid = dims.filter((d) => d.level === "MID").length;
+  let size, rule;
+  if (high >= t.lMinHigh || mid >= t.lMinMid) { size = "L"; rule = `${high} Høj og ${mid} Mellem → L (${t.lMinHigh}+ Høj eller ${t.lMinMid}+ Mellem)`; }
+  else if (mid > t.sMaxMid) { size = "M"; rule = `0 Høj og ${mid} Mellem → M`; }
+  else { size = "S"; rule = `0 Høj og ${mid} Mellem → S (højst ${t.sMaxMid} Mellem)`; }
+  const unclear = info.some((r) => r.c.id === "C29" && r.level !== "LOW") || info.some((r) => r.level === "HIGH");
+  return { dims, info, high, mid, size, rule, effective: story.sizeOverride || size, overridden: !!story.sizeOverride, split: high >= t.splitMinHigh, unclear };
 }
 
 function sectionTotals(section, prices) {
@@ -94,7 +105,12 @@ function sectionTotals(section, prices) {
 // ---------- prompt ----------
 function buildSystemPrompt(project) {
   const crit = settings.criteria.filter((c) => c.active !== false);
-  const table = crit.map((c) => `${c.id} | ${c.category} – ${c.name} | S: ${c.S} | M: ${c.M} | L: ${c.L}`).join("\n");
+  const dimTable = settings.dimensions.map((d) => `${d.id} – ${d.name} | Lav: ${d.LOW} | Mellem: ${d.MID} | Høj: ${d.HIGH}`).join("\n");
+  const groups = [...settings.dimensions.map((d) => [d.id, d.name]), ["INFO", "Information (påvirker ikke størrelsen)"]];
+  const critTable = groups.map(([id, name]) => {
+    const rows = crit.filter((c) => c.dimension === id);
+    return rows.length ? `[${id} – ${name}]\n` + rows.map((c) => `${c.id} ${c.name} | LOW: ${c.LOW} | MID: ${c.MID} | HIGH: ${c.HIGH}`).join("\n") : "";
+  }).filter(Boolean).join("\n\n");
   const meta = [
     `Projekt: ${project.name || ""}`,
     project.customer && `Kunde: ${project.customer}`,
@@ -110,10 +126,18 @@ ${project.projectPrompt ? `PROJEKTSPECIFIKT OPDRAG:\n${project.projectPrompt}\n`
 PROJEKTETS METADATA:
 ${meta}
 
-VURDERINGSKRITERIER (brug kun disse id'er):
-${table}
+PRINCIPPER FOR STØRRELSE (fast):
+- Størrelse afspejler kun observerbart scope: hvad der skal bygges og verificeres. Aldrig timer, dage, velocity, AI-forbrug, hvem der laver det, eller senioritet.
+- Kunde og leveranceteam skal kunne nå samme vurdering ud fra story-teksten alene. Hver begrundelse skal pege på noget konkret i teksten eller i BC.
+- Størrelsen beregnes af systemet ud fra 7 dimensioner – du skal IKKE selv angive S/M/L.
 
-For hver story: vælg de kriterier, der er relevante (typisk 2–8), og angiv niveau S, M eller L ud fra beskrivelserne ovenfor, med en kort begrundelse. Vurder altid C25 (dækning i standard) og C29 (kravklarhed). Medtag ikke kriterier, der ikke er relevante. Du skal IKKE selv angive en samlet størrelse – den beregnes ud fra kriterierne.
+DE 7 DIMENSIONER (BC-kontekst):
+${dimTable}
+
+KRITERIER (konkret evidens, grupperet pr. dimension – brug kun disse id'er):
+${critTable}
+
+For hver story: vælg de kriterier, der er relevante, og angiv niveau LOW, MID eller HIGH ud fra beskrivelserne, med en kort, observerbar begrundelse. Dimensionens niveau bliver det højeste blandt dens kriterier. Vurder altid C25 (dækning i standard), C30 (afhængigheder) og C29 (kravklarhed). Hvis en story får HIGH på 3 eller flere dimensioner, så del den op i mindre stories.
 
 SVAR UDELUKKENDE MED GYLDIG JSON (ingen markdown, ingen tekst udenom) i dette format:
 {
@@ -128,7 +152,7 @@ SVAR UDELUKKENDE MED GYLDIG JSON (ingen markdown, ingen tekst udenom) i dette fo
       "bcFit": "Standard | Konfiguration | Tilpasning | Ny udvikling",
       "bcStandard": "Hvad standard BC dækker, og hvad der mangler",
       "objects": ["Table ext. 18 Customer", "..."],
-      "criteria": [{ "id": "C25", "level": "S", "note": "kort begrundelse" }],
+      "criteria": [{ "id": "C25", "level": "LOW", "note": "kort, observerbar begrundelse" }],
       "reason": "Samlet begrundelse for omfanget",
       "assumptions": ["..."]
     }
@@ -339,12 +363,12 @@ async function viewProject(pid) {
 }
 
 function exportCsv(p, sections) {
-  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "BC standard", "Objekter", "Point", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse"];
+  const head = ["Afsnit", "Story", "Som", "Vil jeg", "Så", "Acceptkriterier", "BC-fit", "BC standard", "Objekter", ...settings.dimensions.map((d) => d.name), "Høj", "Mellem", "Beregnet", "Valgt størrelse", "Pris", "Begrundelse"];
   const lines = [head];
   for (const s of sections) for (const st of s.result?.stories || []) {
     const c = calcStory(st);
     lines.push([s.title, st.title, st.asA, st.iWant, st.soThat, (st.acceptanceCriteria || []).join(" • "), st.bcFit, st.bcStandard,
-      (st.objects || []).join(", "), c.pts, c.size, c.effective, p.prices?.[c.effective] ?? 0, st.reason]);
+      (st.objects || []).join(", "), ...c.dims.map((d) => LVL_DA[d.level]), c.high, c.mid, c.size, c.effective, p.prices?.[c.effective] ?? 0, st.reason]);
   }
   const csv = "\ufeff" + lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const a = document.createElement("a");
@@ -478,18 +502,20 @@ function renderResults(p, s) {
 function renderStory(p, st, i) {
   const c = calcStory(st);
   const fitCls = { "Standard": "ok", "Konfiguration": "ok", "Tilpasning": "warn", "Ny udvikling": "bad" }[st.bcFit] || "";
+  const lvl = (l) => `<i class="lvl ${l}">${LVL_DA[l]}</i>`;
   return `
   <div class="card story">
     <div class="shead">
       <span class="size big ${c.effective}">${c.effective}</span>
       <div class="stitle">
-        <div class="muted xs">${esc(st.id)} · ${c.pts} point${c.overridden ? ` · beregnet ${c.size}, manuelt sat til ${c.effective}` : ""}</div>
+        <div class="muted xs">${esc(st.id)} · ${c.high} Høj · ${c.mid} Mellem${c.overridden ? ` · beregnet ${c.size}, manuelt sat til ${c.effective}` : ""}</div>
         <h3>${esc(st.title)}</h3>
       </div>
       ${st.bcFit ? `<span class="pill ${fitCls}">${esc(st.bcFit)}</span>` : ""}
       <div class="sprice">${money(p.prices?.[c.effective])}</div>
     </div>
-    ${c.split ? `<div class="warnbox">Over ${settings.thresholds.splitAbove} point – overvej at dele denne story op.</div>` : ""}
+    ${c.split ? `<div class="warnbox"><b>Opdelingsregel:</b> ${c.high} dimensioner på Høj – del storyen op i S/M før build.</div>` : ""}
+    ${c.unclear ? `<div class="warnbox">Kravene er ikke fuldt afklaret (C29) – størrelsen bør ikke låses før de er det.</div>` : ""}
     <p class="us">Som <b>${esc(st.asA)}</b> vil jeg <b>${esc(st.iWant)}</b>, så <b>${esc(st.soThat)}</b>.</p>
     <div class="grid2 tight">
       <div>
@@ -498,16 +524,21 @@ function renderStory(p, st, i) {
         <h4>Standard Business Central</h4>
         <p>${esc(st.bcStandard)}</p>
         ${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}
-      </div>
-      <div>
-        <h4>Årsag til størrelse</h4>
-        <table class="crit">
-          <thead><tr><th>Kriterie</th><th>Niv.</th><th class="r">Point</th></tr></thead>
-          <tbody>${c.rows.map((m) => `<tr><td><b>${esc(m.c.id)}</b> ${esc(m.c.name)}<div class="muted xs">${esc(m.note)}</div></td><td><i class="size ${esc(m.level)}">${esc(m.level)}</i></td><td class="r">${m.p}</td></tr>`).join("")}</tbody>
-          <tfoot><tr><td colspan="2">${esc(c.why.join(" · "))}</td><td class="r"><b>${c.pts}</b></td></tr></tfoot>
-        </table>
+        <h4>Begrundelse</h4>
         <p>${esc(st.reason)}</p>
         ${st.assumptions?.length ? `<h4>Antagelser</h4><ul>${st.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      </div>
+      <div>
+        <h4>Årsag til størrelse – 7 dimensioner</h4>
+        <table class="crit dimtab">
+          <tbody>${c.dims.map((d) => `<tr class="${d.level}">
+            <td class="dname"><b>${esc(d.name)}</b><div class="muted xs">${esc(d[d.level])}</div></td>
+            <td>${lvl(d.level)}</td>
+            <td>${d.evidence.length ? d.evidence.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("") : `<span class="muted xs">Ingen evidens</span>`}</td>
+          </tr>`).join("")}</tbody>
+          <tfoot><tr><td colspan="3"><b>Regel:</b> ${esc(c.rule)}</td></tr></tfoot>
+        </table>
+        ${c.info.length ? `<div class="xs mt">${c.info.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("")}</div>` : ""}
       </div>
     </div>
     <div class="row sfoot">
@@ -546,21 +577,33 @@ function viewSetup() {
 
   <div class="card">
     <h2>Metaprompt</h2>
-    <p class="muted">Det overordnede opdrag til AI'en. Projektets eget opdrag og metadata lægges oven i, og kriterietabellen og JSON-formatet tilføjes automatisk.</p>
-    <textarea id="meta" rows="14">${esc(settings.metaprompt)}</textarea>
+    <p class="muted">Det overordnede opdrag til AI'en. Projektets eget opdrag og metadata lægges oven i. Principperne for størrelse, dimensionerne, kriterierne og JSON-formatet tilføjes automatisk.</p>
+    <textarea id="meta" rows="12">${esc(settings.metaprompt)}</textarea>
+  </div>
+
+  <div class="card">
+    <h2>De 7 dimensioner</h2>
+    <p class="muted">Størrelse defineres af observerbart scope, aldrig af timer. En dimensions niveau er det højeste niveau blandt dens kriterier.</p>
+    <div class="scroll"><table class="setup">
+      <thead><tr><th>Id</th><th>Dimension</th><th>Lav</th><th>Mellem</th><th>Høj</th></tr></thead>
+      <tbody id="drows">${settings.dimensions.map((d) => `<tr>
+        <td><input data-k="id" value="${esc(d.id)}" class="idinput" readonly></td>
+        <td><input data-k="name" value="${esc(d.name)}"></td>
+        <td><textarea data-k="LOW" rows="2">${esc(d.LOW)}</textarea></td>
+        <td><textarea data-k="MID" rows="2">${esc(d.MID)}</textarea></td>
+        <td><textarea data-k="HIGH" rows="2">${esc(d.HIGH)}</textarea></td></tr>`).join("")}</tbody>
+    </table></div>
   </div>
 
   <div class="grid2">
     <div class="card">
-      <h2>Regler for S / M / L</h2>
-      <p class="muted">Point pr. kriterie = vægt × niveau (S = 1, M = 2, L = 3). Summen afgør størrelsen.</p>
-      <div class="grid2 tight">
-        <label>S hvis point ≤<input id="tS" type="number" value="${t.sMax}"></label>
-        <label>M hvis point ≤<input id="tM" type="number" value="${t.mMax}"></label>
-        <label>Altid L ved antal L-kriterier ≥<input id="tLc" type="number" value="${t.lCountForL}"></label>
-        <label>Anbefal opdeling over<input id="tSp" type="number" value="${t.splitAbove}"></label>
+      <h2>Tier-regler (højeste bånd afgør)</h2>
+      <div class="tiers">
+        <div><span class="size S">S</span> 0 Høj og højst <input id="tS" type="number" min="0" value="${t.sMaxMid}" class="xsinput"> Mellem</div>
+        <div><span class="size M">M</span> 0 Høj og flere Mellem end S tillader, men færre end L-grænsen</div>
+        <div><span class="size L">L</span> <input id="tLh" type="number" min="1" value="${t.lMinHigh}" class="xsinput">+ Høj eller <input id="tLm" type="number" min="1" value="${t.lMinMid}" class="xsinput">+ Mellem</div>
+        <div><span class="size split">÷</span> Opdel i S/M før build ved <input id="tSp" type="number" min="1" value="${t.splitMinHigh}" class="xsinput">+ Høj</div>
       </div>
-      <label class="check"><input type="checkbox" id="tAny" ${t.minMIfAnyL ? "checked" : ""}> Mindst M, hvis ét kriterie er på L-niveau</label>
     </div>
     <div class="card">
       <h2>Standardpriser for nye projekter</h2>
@@ -570,54 +613,56 @@ function viewSetup() {
   </div>
 
   <div class="card">
-    <div class="head"><h2>Kriterier (${settings.criteria.length})</h2><button class="ghost sm" id="addc">+ Tilføj kriterie</button></div>
+    <div class="head"><h2>BC-kriterier (${settings.criteria.length}) – konkret evidens pr. dimension</h2><button class="ghost sm" id="addc">+ Tilføj kriterie</button></div>
     <div class="scroll">
     <table class="setup">
-      <thead><tr><th>Id</th><th>Kategori</th><th>Kriterie</th><th>S – lille</th><th>M – mellem</th><th>L – stor</th><th>Vægt</th><th>Aktiv</th><th></th></tr></thead>
+      <thead><tr><th>Id</th><th>Dimension</th><th>Kriterie</th><th>Lav</th><th>Mellem</th><th>Høj</th><th>Aktiv</th><th></th></tr></thead>
       <tbody id="crows">${settings.criteria.map(critRow).join("")}</tbody>
     </table>
     </div>
   </div>`;
 
-  const readCriteria = () => [...main.querySelectorAll("#crows tr")].map((tr) => {
-    const g = (k) => tr.querySelector(`[data-k="${k}"]`);
-    return { id: g("id").value.trim(), category: g("category").value, name: g("name").value, S: g("S").value, M: g("M").value, L: g("L").value,
-      weight: Math.min(3, Math.max(1, Number(g("weight").value) || 1)), active: g("active").checked };
-  }).filter((c) => c.id);
+  const readRows = (sel, keys) => [...main.querySelectorAll(`${sel} tr`)].map((tr) => {
+    const o = {};
+    for (const k of keys) { const el = tr.querySelector(`[data-k="${k}"]`); o[k] = el.type === "checkbox" ? el.checked : el.value.trim(); }
+    return o;
+  });
+  const readCriteria = () => readRows("#crows", ["id", "dimension", "name", "LOW", "MID", "HIGH", "active"]).filter((c) => c.id);
 
   $("#addc").onclick = () => {
     const n = Math.max(0, ...readCriteria().map((c) => Number(c.id.replace(/\D/g, "")) || 0)) + 1;
-    $("#crows").insertAdjacentHTML("beforeend", critRow({ id: `C${String(n).padStart(2, "0")}`, category: "", name: "", S: "", M: "", L: "", weight: 1, active: true }));
+    $("#crows").insertAdjacentHTML("beforeend", critRow({ id: `C${String(n).padStart(2, "0")}`, dimension: "LOGIC", name: "", LOW: "", MID: "", HIGH: "", active: true }));
   };
-  main.addEventListener("click", (e) => { if (e.target.matches("[data-delc]")) e.target.closest("tr").remove(); });
+  $("#crows").onclick = (e) => { if (e.target.matches("[data-delc]")) e.target.closest("tr").remove(); };
 
   $("#saveset").onclick = async () => {
     const crit = readCriteria();
     const ids = crit.map((c) => c.id);
     if (new Set(ids).size !== ids.length) return toast("Kriterie-id'er skal være unikke", "err");
     settings.metaprompt = val("#meta");
+    settings.dimensions = readRows("#drows", ["id", "name", "LOW", "MID", "HIGH"]);
     settings.criteria = crit;
-    settings.thresholds = { sMax: num(val("#tS")), mMax: num(val("#tM")), lCountForL: num(val("#tLc")), splitAbove: num(val("#tSp")), minMIfAnyL: $("#tAny").checked };
+    settings.thresholds = { sMaxMid: num(val("#tS")), lMinHigh: num(val("#tLh")) || 1, lMinMid: num(val("#tLm")) || 4, splitMinHigh: num(val("#tSp")) || 3 };
     settings.defaultPrices = { S: num(val("#dpS")), M: num(val("#dpM")), L: num(val("#dpL")) };
     await saveSettings();
     toast("Opsætning gemt");
   };
   $("#reset").onclick = () => {
-    if (!confirm("Nulstil metaprompt, kriterier, regler og standardpriser til standard? (Gemmes først, når du trykker Gem.)")) return;
-    settings = { metaprompt: DEFAULT_METAPROMPT, criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
+    if (!confirm("Nulstil metaprompt, dimensioner, kriterier, regler og standardpriser til standard? (Gemmes først, når du trykker Gem.)")) return;
+    settings = { version: SETTINGS_VERSION, metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
     viewSetup();
   };
 }
 
 function critRow(c) {
+  const opts = [...settings.dimensions.map((d) => [d.id, d.name]), ["INFO", "Info (tæller ikke)"]];
   return `<tr>
     <td><input data-k="id" value="${esc(c.id)}" class="idinput"></td>
-    <td><input data-k="category" value="${esc(c.category)}"></td>
+    <td><select data-k="dimension">${opts.map(([id, n]) => `<option value="${id}" ${c.dimension === id ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></td>
     <td><textarea data-k="name" rows="2">${esc(c.name)}</textarea></td>
-    <td><textarea data-k="S" rows="2">${esc(c.S)}</textarea></td>
-    <td><textarea data-k="M" rows="2">${esc(c.M)}</textarea></td>
-    <td><textarea data-k="L" rows="2">${esc(c.L)}</textarea></td>
-    <td><input data-k="weight" type="number" min="1" max="3" value="${c.weight}" class="xsinput"></td>
+    <td><textarea data-k="LOW" rows="2">${esc(c.LOW)}</textarea></td>
+    <td><textarea data-k="MID" rows="2">${esc(c.MID)}</textarea></td>
+    <td><textarea data-k="HIGH" rows="2">${esc(c.HIGH)}</textarea></td>
     <td class="c"><input data-k="active" type="checkbox" ${c.active !== false ? "checked" : ""}></td>
     <td><button class="ghost sm danger" data-delc>✕</button></td>
   </tr>`;

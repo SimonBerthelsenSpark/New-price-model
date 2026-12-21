@@ -114,3 +114,18 @@ table.setup td:nth-child(4) textarea, table.setup td:nth-child(5) textarea, tabl
 .login { max-width: 380px; margin: 60px auto; }
 .toast { position: fixed; bottom: 22px; right: 22px; background: #111827; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 50; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
 .toast.err { background: var(--l); }
+
+/* Dimensionsmodel */
+.lvl { display: inline-block; min-width: 52px; text-align: center; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; font-style: normal; }
+.lvl.LOW { background: #eef0ea; color: #5b6150; }
+.lvl.MID { background: #f6e6bf; color: #7a5600; }
+.lvl.HIGH { background: #3d4535; color: #ffd24a; }
+.size.split { background: #3d4535; color: #ffd24a; }
+table.dimtab td { vertical-align: top; }
+table.dimtab td.dname { width: 38%; }
+table.dimtab tr.HIGH td { background: #fffbea; }
+.ev { margin: 2px 0; font-size: 12px; line-height: 1.45; }
+.tiers > div { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.tiers > div:last-child { border: 0; }
+.tiers input { margin: 0; }
+table.setup select { margin: 0; font-size: 12px; padding: 6px; min-width: 150px; }
