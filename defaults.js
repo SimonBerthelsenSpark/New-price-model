@@ -23,7 +23,7 @@ export const DEFAULT_DIMENSIONS = [
   { id: "LOGIC", name: "Forretningslogik", LOW: "Visning, opslag eller simpel validering", MID: "Flertrinsproces eller forgrenet beregning", HIGH: "Deterministisk regel-/beregningsmotor med sporbarhed eller indgreb i bogføring" },
   { id: "INTEG", name: "Integration", LOW: "Ingen eksterne systemer (evt. standard API, som andre selv læser)", MID: "BC læser fra et eksternt system", HIGH: "BC skriver til eksternt system eller tovejs synk/afstemning" },
   { id: "VERIF", name: "Verifikation", LOW: "Standard brugertest (UAT)", MID: "Formel paritetskontrol eller sign-off fra flere roller", HIGH: "Reguleret audit trail, statusgates/godkendelser eller ekstern sikkerhed" },
-  { id: "NOVEL", name: "Nyhed", LOW: "Standard BC eller genbrug af eksisterende mønster/app", MID: "Udvider et mønster med en ny variant", HIGH: "Første af sin slags i løsningen" },
+  { id: "NOVEL", name: "Afvigelse fra standard", LOW: "Standard BC eller genbrug af en kendt løsning/app", MID: "Udvider en kendt løsning med en ny variant", HIGH: "Helt ny løsning uden forbillede i standard eller tidligere leverancer" },
   { id: "DEPS", name: "Afhængigheder", LOW: "Selvstændig eller kun afhængig af grundopsætning", MID: "Afhænger af 1 story med udvikling", HIGH: "Afhænger af tredjepart eller flere stories med udvikling" },
 ];
 

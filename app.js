@@ -63,6 +63,9 @@ async function loadSettings() {
     thresholds: current && d.thresholds?.tiers?.length ? d.thresholds : structuredClone(DEFAULT_THRESHOLDS),
     defaultPrices: { ...DEFAULT_PRICES, ...(d.defaultPrices || {}) },
   };
+  // omdøb "Nyhed" i ældre opsætninger
+  const nov = settings.dimensions.find((d) => d.id === "NOVEL" && d.name === "Nyhed");
+  if (nov) Object.assign(nov, DEFAULT_DIMENSIONS.find((d) => d.id === "NOVEL"));
   // tilføj XS og konfigurationspakke til ældre opsætninger
   const th = settings.thresholds;
   if (!th.tiers.some((x) => x.size === "XS")) th.tiers.unshift(structuredClone(DEFAULT_XS_TIER));
