@@ -573,7 +573,7 @@ function bindResults(pid, s) {
 function viewSetup() {
   const t = settings.thresholds;
   main.innerHTML = `
-  <div class="head"><h1>Opsætning</h1><div class="row"><button class="ghost" id="reset">Nulstil til standard</button><button id="saveset">Gem opsætning</button></div></div>
+  <div class="head"><h1>Opsætning</h1><div class="row"><button class="ghost danger" id="resetall">Nulstil alt til ny model</button><button class="ghost" id="reset">Nulstil til standard</button><button id="saveset">Gem opsætning</button></div></div>
 
   <div class="card">
     <h2>Metaprompt</h2>
@@ -646,6 +646,13 @@ function viewSetup() {
     settings.defaultPrices = { S: num(val("#dpS")), M: num(val("#dpM")), L: num(val("#dpL")) };
     await saveSettings();
     toast("Opsætning gemt");
+  };
+  $("#resetall").onclick = async () => {
+    if (!confirm("Nulstil AL opsætning til den nye twoday-model?\n\nMetaprompt, de 7 dimensioner, de 30 BC-kriterier, tier-regler og standardpriser erstattes og gemmes med det samme. Dine projekter og afsnit røres ikke.")) return;
+    settings = { version: SETTINGS_VERSION, metaprompt: DEFAULT_METAPROMPT, dimensions: structuredClone(DEFAULT_DIMENSIONS), criteria: structuredClone(DEFAULT_CRITERIA), thresholds: { ...DEFAULT_THRESHOLDS }, defaultPrices: { ...DEFAULT_PRICES } };
+    await saveSettings();
+    toast("Opsætningen er nulstillet og gemt");
+    viewSetup();
   };
   $("#reset").onclick = () => {
     if (!confirm("Nulstil metaprompt, dimensioner, kriterier, regler og standardpriser til standard? (Gemmes først, når du trykker Gem.)")) return;
