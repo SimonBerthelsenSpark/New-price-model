@@ -24,7 +24,7 @@ export const DEFAULT_DIMENSIONS = [
   { id: "INTEG", name: "Integration", LOW: "Ingen eksterne systemer (evt. standard API, som andre selv læser)", MID: "BC læser fra et eksternt system", HIGH: "BC skriver til eksternt system eller tovejs synk/afstemning" },
   { id: "VERIF", name: "Verifikation", LOW: "Standard brugertest (UAT)", MID: "Formel paritetskontrol eller sign-off fra flere roller", HIGH: "Reguleret audit trail, statusgates/godkendelser eller ekstern sikkerhed" },
   { id: "NOVEL", name: "Nyhed", LOW: "Standard BC eller genbrug af eksisterende mønster/app", MID: "Udvider et mønster med en ny variant", HIGH: "Første af sin slags i løsningen" },
-  { id: "DEPS", name: "Afhængigheder", LOW: "Selvstændig", MID: "Afhænger af 1 forudgående story", HIGH: "Kritisk sti for flere efterfølgende stories eller tredjepart" },
+  { id: "DEPS", name: "Afhængigheder", LOW: "Selvstændig eller kun afhængig af grundopsætning", MID: "Afhænger af 1 story med udvikling", HIGH: "Afhænger af tredjepart eller flere stories med udvikling" },
 ];
 
 // dimension: hvilken af de 7 dimensioner kriteriet er evidens for. "INFO" = påvirker ikke størrelsen, men giver advarsel.
@@ -57,14 +57,14 @@ export const DEFAULT_CRITERIA = [
   { id: "C23", dimension: "INTEG", name: "Fejlhåndtering & logging", LOW: "Simpel fejlbesked", MID: "Logtabel og manuel genkørsel", HIGH: "Automatisk retry, kø, overvågning/alarmer", active: true },
   { id: "C24", dimension: "INTEG", name: "Power Platform & Copilot", LOW: "Standard connector/skabelon", MID: "Power Automate-flow eller Copilot Studio-agent der læser BC", HIGH: "Flows/agenter der skriver til BC eller andre systemer, eller Copilot-capability i BC", active: true },
   // Verifikation
-  { id: "C14", dimension: "VERIF", name: "Godkendelser & statusgates", LOW: "Ingen godkendelse", MID: "Standard BC workflow-skabelon med én godkender", HIGH: "Flertrins-godkendelse/statusgates med egen logik", active: true },
+  { id: "C14", dimension: "VERIF", name: "Godkendelser & statusgates", LOW: "Ingen godkendelse, eller standard workflow-skabelon med én godkender/beløbsgrænse", MID: "Flere godkendere/niveauer eller egne betingelser i standard workflow", HIGH: "Statusgates med egen logik eller regulerede godkendelseskrav", active: true },
   { id: "C27", dimension: "VERIF", name: "Rettigheder & sikkerhed", LOW: "Standard permission sets", MID: "Nyt permission set", HIGH: "Security filtering, feltniveau eller compliance-/revisionskrav", active: true },
   { id: "C28", dimension: "VERIF", name: "Test & accept", LOW: "Standard UAT", MID: "Paritetskontrol mod gammelt system eller sign-off fra flere roller", HIGH: "Reguleret audit trail eller omfattende regression på bogføring", active: true },
   // Nyhed
   { id: "C25", dimension: "NOVEL", name: "Dækning i standard BC", LOW: "Dækket af standard/konfiguration", MID: "Standardmønster udvidet med ny variant", HIGH: "Ikke dækket – første af sin slags", active: true },
   { id: "C26", dimension: "NOVEL", name: "ISV/AppSource-afhængighed", LOW: "Kendt app konfigureres", MID: "Kendt app udvides", HIGH: "Ukendt ISV eller flere apps skal udvides", active: true },
   // Afhængigheder
-  { id: "C30", dimension: "DEPS", name: "Afhængigheder", LOW: "Selvstændig", MID: "Afhænger af 1 forudgående story eller part", HIGH: "Kritisk sti for flere stories eller tredjepart med egen tidsplan", active: true },
+  { id: "C30", dimension: "DEPS", name: "Afhængigheder (indgående)", LOW: "Selvstændig, eller afhænger kun af grundopsætning/konfiguration i samme projekt", MID: "Afhænger af 1 anden story med udvikling eller af en intern part", HIGH: "Afhænger af tredjepart med egen tidsplan eller af flere stories med udvikling", active: true },
   // Info – påvirker ikke størrelsen
   { id: "C29", dimension: "INFO", name: "Kravklarhed", LOW: "Klart beskrevet og kan verificeres", MID: "Enkelte uafklarede punkter", HIGH: "Uklart – kræver workshop før størrelsen kan låses", active: true },
 ];

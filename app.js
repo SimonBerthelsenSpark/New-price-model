@@ -160,6 +160,8 @@ PRINCIPPER FOR STØRRELSE (fast):
 
 STANDARD SKAL VÆRE TYDELIG (fast):
 - bcFit: "Standard" = virker i BC med stamdata/små valg; "Konfiguration" = standard BC, men kræver opsætning (ingen kode); "Tilpasning" = AL-udvidelse af en standardproces; "Ny udvikling" = ny funktionalitet uden standardmønster.
+- Afhængigheder (C30) vurderes kun som det, storyen selv venter på. At andre stories afhænger af denne, gør den ikke større. Afhængighed af ren opsætning (fx e-mailkonto, dimensioner) er Lav.
+- Ren opsætning af standardfunktioner (Standard/Konfiguration) skal normalt ligge på Lav i alle dimensioner.
 - Hvis et krav både kan løses med standard OG har et gap, så lav to stories: én for standard-/konfigurationsdelen og én for gap'et. Bland dem ikke.
 - Navngiv altid de standardfunktioner, der bruges (standardFeatures), og skriv gap'et konkret (bcGap). Ved Standard/Konfiguration er bcGap tom og objects en tom liste.
 
