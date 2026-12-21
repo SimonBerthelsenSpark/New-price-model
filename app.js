@@ -422,13 +422,15 @@ async function viewProjects() {
   main.innerHTML = `
   <div class="head"><div><h1>Projekter</h1><p class="muted sub">Fra kravtekst til user stories, størrelse og pris.</p></div><button id="newp">+ Nyt projekt</button></div>
   ${projects.length ? `
-  <div class="pgrid">${projects.map((p) => `
-    <a class="pcard" href="#/p/${p.id}">
-      <div class="pc-top"><b>${esc(p.name)}</b><span class="muted xs">${fmtDate(p.updatedAt)}</span></div>
-      <div class="muted">${esc(p.customer) || "Ingen kunde angivet"}</div>
-      <div class="pc-bottom"><span><b>${p.sectionCount ?? 0}</b> ${(p.sectionCount ?? 0) === 1 ? "afsnit" : "afsnit"}</span><span class="pc-price">${money(p.totalPrice)}</span></div>
+  <div class="plist">${projects.map((p) => `
+    <a class="prow" href="#/p/${p.id}">
+      <b class="pr-name">${esc(p.name)}</b>
+      <span class="pr-cust">${esc(p.customer) || '<span class="muted">Ingen kunde</span>'}</span>
+      <span class="pr-meta muted">${p.sectionCount ?? 0} afsnit</span>
+      <span class="pr-meta muted">Opdateret ${fmtDate(p.updatedAt)}</span>
+      <b class="pr-price">${money(p.totalPrice)}</b>
     </a>`).join("")}
-    <button class="pcard pnew" id="newp2"><span>+</span>Nyt projekt</button>
+    <button class="prow pnew2" id="newp2">Opret nyt projekt</button>
   </div>` : `<div class="empty card"><h2>Kom i gang på 3 trin</h2>
     <div class="flow three"><div><span>1</span><b>Opret et projekt</b>Kunde, priser og evt. særlige forhold</div><div><span>2</span><b>Indsæt et afsnit</b>Upload en PDF eller indsæt tekst fra analysen</div><div><span>3</span><b>Tryk Analysér</b>Få user stories, størrelse og pris – med begrundelse</div></div></div>`}`;
   const create = async () => {
@@ -772,7 +774,7 @@ function renderResults(p, s) {
   return `
   <div class="kpis">
     <div class="kpi"><span>User stories</span><b>${t.count}</b></div>
-    ${SIZES.map((k) => `<div class="kpi"><span><i class="size ${k}">${k}</i> ${SIZE_NAMES[k]} · ${money(priceFrom(p.prices, k))}</span><b>${t[k] || 0}</b></div>`).join("")}
+    ${SIZES.map((k) => `<div class="kpi"><span title="${SIZE_NAMES[k]}"><i class="size ${k}">${k}</i> à ${money(priceFrom(p.prices, k))}</span><b>${t[k] || 0}</b></div>`).join("")}
     <div class="kpi accent"><span>Pris for afsnittet</span><b>${money(t.price)}</b></div>
   </div>
   ${r.summary ? `<div class="card"><h2>Opsummering</h2><p>${esc(r.summary)}</p>${s.analyzedAt ? `<p class="muted xs">Analyseret ${fmtDate(s.analyzedAt)}</p>` : ""}</div>` : ""}
