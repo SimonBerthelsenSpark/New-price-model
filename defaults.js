@@ -71,10 +71,17 @@ export const DEFAULT_CRITERIA = [
 
 // Tier-regler (højeste bånd afgør – ikke gennemsnit).
 // Hver størrelse har et interval for antal dimensioner på Høj og på Mellem, koblet med OG/ELLER.
-// Reglerne tjekkes fra største til mindste størrelse (L → M → S); første match vinder, ellers bruges fallback.
+// Reglerne tjekkes i rækkefølgen L → M → XS → S; første match vinder, ellers bruges fallback.
+// stdOnly = reglen gælder kun stories, der er Standard eller Konfiguration.
 // max = null betyder "ingen øvre grænse". on = false betyder, at betingelsen ignoreres.
+export const DEFAULT_XS_TIER = { size: "XS", label: "Extra small", scope: "Ren opsætning", note: "Én enkeltstående standardfunktion der kun skal opsættes – ingen kode og ingen afhængigheder.",
+  stdOnly: true, high: { on: true, min: 0, max: 0 }, op: "AND", mid: { on: true, min: 0, max: 0 } };
+export const DEFAULT_BUNDLE = { xsMax: 2, sMax: 5 }; // konfigurationspakke: 1–2 standardfunktioner → XS, 3–5 → S, flere → M
+
 export const DEFAULT_THRESHOLDS = {
+  bundle: { ...DEFAULT_BUNDLE },
   tiers: [
+    { ...DEFAULT_XS_TIER },
     { size: "S", label: "Small", scope: "Low scope", note: "Afgrænset, selvstændig funktionalitet der genbruger etablerede mønstre og standard UAT.",
       high: { on: true, min: 0, max: 0 }, op: "AND", mid: { on: true, min: 0, max: 1 } },
     { size: "M", label: "Medium", scope: "Core scope", note: "Komplet forretningsflow på tværs af flere entiteter, forgrenet logik eller læsende integration.",
@@ -87,4 +94,4 @@ export const DEFAULT_THRESHOLDS = {
     high: { on: true, min: 3, max: null }, op: "OR", mid: { on: false, min: 6, max: null } },
 };
 
-export const DEFAULT_PRICES = { S: 10000, M: 20000, L: 35000 };
+export const DEFAULT_PRICES = { XS: 5000, S: 10000, M: 20000, L: 35000 };

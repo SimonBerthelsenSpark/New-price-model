@@ -368,3 +368,17 @@ table.tasks td:nth-child(2) { width: 40%; }
 .cplist { margin-top: 8px; font-size: 13px; color: var(--ink); }
 .cplist li { margin-bottom: 6px; }
 .mixcard .head { align-items: baseline; }
+
+/* XS og konfigurationspakke */
+:root { --xs: #a9ab95; }
+.size.XS { background: var(--xs); color: #fff; font-size: 10px; }
+.size.big.XS { font-size: 15px; }
+.hm.XS { background: var(--xs); color: #fff; }
+.tier.t-XS, .tm-XS td:first-child { border-left-color: var(--xs) !important; }
+.tm-std { margin: 6px 8px 0; font-size: 12px; color: var(--muted); font-weight: 400; }
+.tm-std input { width: auto; margin: 0; }
+.tm-split .tm-std { display: none; }
+.bundlebox { margin-top: 12px; background: #eef4ea; border: 1px dashed #9db58d; border-radius: 8px; padding: 8px 12px; font-size: 13px; color: #34522a; }
+.bundle-rules { display: flex; gap: 28px; flex-wrap: wrap; align-items: center; }
+.bundle-rules > div { display: flex; align-items: center; gap: 10px; }
+.bundle-rules input { margin: 0; }

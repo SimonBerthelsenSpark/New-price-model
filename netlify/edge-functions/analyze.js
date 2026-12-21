@@ -18,9 +18,9 @@ const SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["title", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "standardFeatures", "bcStandard", "bcGap", "objects", "criteria", "reason", "assumptions", "tasks"],
+        required: ["title", "bundle", "bundleItems", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "standardFeatures", "bcStandard", "bcGap", "objects", "criteria", "reason", "assumptions", "tasks"],
         properties: {
-          title: STR, asA: STR, iWant: STR, soThat: STR,
+          title: STR, bundle: { type: "boolean" }, bundleItems: STRS, asA: STR, iWant: STR, soThat: STR,
           acceptanceCriteria: STRS,
           bcFit: { type: "string", enum: ["Standard", "Konfiguration", "Tilpasning", "Ny udvikling"] },
           standardFeatures: STRS,
