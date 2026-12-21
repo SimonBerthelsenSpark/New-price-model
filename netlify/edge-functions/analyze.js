@@ -6,7 +6,7 @@ import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const env = (k, d = "") => Netlify.env.get(k) ?? d;
 
-// Fast skema for svaret – Claude tvinges til at udfylde det via tool use, så JSON altid er gyldig.
+// Fast skema for svaret (bruges når modellen kaldes med værktøj), så JSON altid følger samme struktur.
 const STR = { type: "string" };
 const STRS = { type: "array", items: STR };
 const SCHEMA = {
@@ -135,7 +135,7 @@ async function handle(req) {
   }
 
   // 3) Oversæt SSE-strømmen til ren tekst.
-  //    \u0002 = Claude tænker (ét tegn pr. tænke-bid), \u0003 = heartbeat. Klienten fjerner begge før parsing.
+  //    \u0002 = modellen tænker (ét tegn pr. tænke-bid), \u0003 = heartbeat. Klienten fjerner begge før parsing.
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const THINK = enc.encode("\u0002"), BEAT = enc.encode("\u0003");

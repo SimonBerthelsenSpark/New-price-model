@@ -4,6 +4,7 @@ import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateD
 import { SETTINGS_VERSION, DEFAULT_METAPROMPT, DEFAULT_DIMENSIONS, DEFAULT_CRITERIA, DEFAULT_THRESHOLDS, DEFAULT_PRICES, DEFAULT_XS_TIER, DEFAULT_BUNDLE } from "./defaults.js";
 
 const SIZES = ["XS", "S", "M", "L"];
+const SIZE_NAMES = { XS: "Extra small", S: "Small", M: "Medium", L: "Large" };
 
 const firebaseConfig = {
   apiKey: "AIzaSyDmF_s1GLJipHQSmjKus7OpoFDHmz0ZeEI",
@@ -310,11 +311,11 @@ function renderProgress(el, st) {
   const phase = st.phase; // prompt | wait | stream | post | error
   const items = [];
   items.push(step("done", "Afsnit gemt", esc(st.title)));
-  items.push(step("done", "Prompt bygget", `Metaprompt + projektets opdrag + ${settings.dimensions.length} dimensioner + ${settings.criteria.filter((c) => c.active !== false).length} BC-kriterier · ${st.promptChars.toLocaleString("da-DK")} tegn`));
-  items.push(step(st.model ? "done" : phase === "error" ? "err" : "run", "Sendt til AI", st.model ? esc(st.model) : phase === "error" ? "AI-tjenesten afviste kaldet" : "forbinder…"));
+  items.push(step("done", "Prompt bygget", `Opdrag + projektets kontekst + ${settings.dimensions.length} dimensioner + ${settings.criteria.filter((c) => c.active !== false).length} BC-kriterier · ${st.promptChars.toLocaleString("da-DK")} tegn`));
+  items.push(step(st.model ? "done" : phase === "error" ? "err" : "run", "Sendt til AI", st.model ? "Forbundet" : phase === "error" ? "AI-tjenesten afviste kaldet" : "forbinder…"));
   if (phase !== "prompt" && (st.model || phase !== "error")) {
     const reading = phase === "wait" || (phase === "stream" && !r?.summary);
-    items.push(step(reading ? "run" : "done", "Læser afsnittet og BC-konteksten", reading ? (st.thinking ? `Claude tænker over løsningen… (${st.thinking.toLocaleString("da-DK")} tanke-bidder)` : "Venter på første svar…") : st.thinking ? `Tænkte ${st.thinking.toLocaleString("da-DK")} bidder igennem` : ""));
+    items.push(step(reading ? "run" : "done", "Læser afsnittet og BC-konteksten", reading ? (st.thinking ? `AI'en gennemgår kravene… (${st.thinking.toLocaleString("da-DK")} trin)` : "Venter på første svar…") : st.thinking ? `Gennemgik kravene i ${st.thinking.toLocaleString("da-DK")} trin` : ""));
   }
   if (r?.summary) items.push(step(r.summaryDone ? "done" : "run", "Opsummering", `<i>${esc(r.summary.slice(0, 260))}${r.summary.length > 260 ? "…" : ""}</i>`));
   if (r?.inStories) {
@@ -405,7 +406,8 @@ async function viewProjects() {
         <td>${SIZES.map((k) => money(priceFrom(p.prices, k))).join(" / ")}</td>
         <td class="r">${p.sectionCount ?? 0}</td><td class="r">${money(p.totalPrice)}</td><td>${fmtDate(p.updatedAt)}</td>
       </tr>`).join("")}</tbody>
-  </table>` : `<div class="empty card">Ingen projekter endnu. Opret det første for at komme i gang.</div>`}`;
+  </table>` : `<div class="empty card"><h2>Kom i gang på 3 trin</h2>
+    <div class="flow three"><div><span>1</span><b>Opret et projekt</b>Kunde, priser og evt. særlige forhold</div><div><span>2</span><b>Indsæt et afsnit</b>Upload en PDF eller indsæt tekst fra analysen</div><div><span>3</span><b>Tryk Analysér</b>Få user stories, størrelse og pris – med begrundelse</div></div></div>`}`;
   main.querySelectorAll("tr[data-go]").forEach((tr) => (tr.onclick = () => go(tr.dataset.go)));
   $("#newp").onclick = async () => {
     const name = prompt("Navn på projektet");
@@ -724,10 +726,10 @@ function renderResults(p, s) {
   return `
   <div class="kpis">
     <div class="kpi"><span>User stories</span><b>${t.count}</b></div>
-    ${SIZES.map((k) => `<div class="kpi"><span><i class="size ${k}">${k}</i> × ${money(priceFrom(p.prices, k))}</span><b>${t[k] || 0}</b></div>`).join("")}
+    ${SIZES.map((k) => `<div class="kpi"><span><i class="size ${k}">${k}</i> ${SIZE_NAMES[k]} · ${money(priceFrom(p.prices, k))}</span><b>${t[k] || 0}</b></div>`).join("")}
     <div class="kpi accent"><span>Pris for afsnittet</span><b>${money(t.price)}</b></div>
   </div>
-  ${r.summary ? `<div class="card"><h2>Opsummering</h2><p>${esc(r.summary)}</p>${s.model ? `<p class="muted xs">Model: ${esc(s.model)} · analyseret ${fmtDate(s.analyzedAt)}</p>` : ""}</div>` : ""}
+  ${r.summary ? `<div class="card"><h2>Opsummering</h2><p>${esc(r.summary)}</p>${s.analyzedAt ? `<p class="muted xs">Analyseret ${fmtDate(s.analyzedAt)}</p>` : ""}</div>` : ""}
   ${fitOverview(p, r.stories || [])}
   ${deliveryOverview(r.stories || [])}
   ${[["std", "Dækket af standard Business Central", "Standard og konfiguration – ingen udvikling", true], ["dev", "Kræver udvikling", "Tilpasning og ny udvikling", false]].map(([cls, title, sub, std]) => {
@@ -744,64 +746,75 @@ function renderStory(p, st, i) {
   const c = calcStory(st);
   const fit = fitOf(st);
   const lvl = (l) => `<i class="lvl ${l}">${LVL_DA[l]}</i>`;
+  const tasks = Array.isArray(st.tasks) ? st.tasks : [];
+  const raised = c.dims.filter((d) => d.level !== "LOW");
+  const whyShort = st.bundle ? c.rule
+    : raised.length ? raised.map((d) => `${d.name}: ${LVL_DA[d.level]}`).join(" · ")
+    : "Alle områder er enkle (Lav)";
   return `
-  <div class="card story fit-${fit.cls}">
-    <div class="fitband ${fit.cls}"><span class="fdot">${fit.icon}</span><b>${esc(fit.label)}</b><span>${esc(fit.desc)}</span></div>
-    <div class="shead">
-      <span class="size big ${c.effective}">${c.effective}</span>
-      <div class="stitle">
-        <div class="muted xs">${esc(st.id)} · ${c.high} Høj · ${c.mid} Mellem${c.overridden ? ` · beregnet ${c.size}, manuelt sat til ${c.effective}` : ""}</div>
+  <article class="card story fit-${fit.cls}">
+    <header class="st-head">
+      <span class="size big ${c.effective}" title="${esc(SIZE_NAMES[c.effective] || c.effective)}">${c.effective}</span>
+      <div class="st-title">
+        <div class="st-meta"><span class="fitpill ${fit.cls}">${fit.icon} ${esc(fit.label)}</span>${st.bundle ? `<span class="fitpill pk">📦 Konfigurationspakke</span>` : ""}<span class="muted xs">${esc(st.id)}${c.overridden ? ` · størrelse sat manuelt (beregnet ${c.size})` : ""}</span></div>
         <h3>${esc(st.title)}</h3>
+        <p class="us">Som <b>${esc(st.asA)}</b> vil jeg <b>${esc(st.iWant)}</b>, så <b>${esc(st.soThat)}</b>.</p>
       </div>
-      <div class="sprice">${money(priceFrom(p.prices, c.effective))}</div>
-    </div>
-    ${c.split ? `<div class="warnbox"><b>${esc(settings.thresholds.split?.label || "Opdelingsregel")}:</b> ${c.high} Høj og ${c.mid} Mellem – ${esc(settings.thresholds.split?.note || "del storyen op før build")}.</div>` : ""}
-    ${c.unclear ? `<div class="warnbox">Kravene er ikke fuldt afklaret (C29) – størrelsen bør ikke låses før de er det.</div>` : ""}
-    ${st.bundle ? `<div class="bundlebox"><b>📦 Konfigurationspakke</b> · ${(st.bundleItems || []).length} standardfunktioner samlet i én story<div class="chips">${(st.bundleItems || []).map((b) => `<span class="chip stdchip">${esc(b)}</span>`).join("")}</div></div>` : ""}
-    <p class="us">Som <b>${esc(st.asA)}</b> vil jeg <b>${esc(st.iWant)}</b>, så <b>${esc(st.soThat)}</b>.</p>
-    <div class="grid2 tight">
-      <div>
-        <h4>Acceptkriterier</h4>
-        <ul>${(st.acceptanceCriteria || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
-        <div class="stdgap">
-          <div class="sg std"><h4>✓ Det dækker standard BC</h4>
-            <p>${esc(st.bcStandard) || '<span class="muted">–</span>'}</p>
-            ${st.standardFeatures?.length ? `<div class="chips">${st.standardFeatures.map((o) => `<span class="chip stdchip">${esc(o)}</span>`).join("")}</div>` : ""}
-          </div>
-          <div class="sg gap ${st.bcGap || st.objects?.length ? "" : "none"}"><h4>✎ Skal udvikles (gap)</h4>
-            ${st.bcGap || st.objects?.length ? `<p>${esc(st.bcGap || "")}</p>${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}` : `<p class="muted">Intet – løses uden kode.</p>`}
-          </div>
-        </div>
-        <h4>Begrundelse</h4>
-        <p>${esc(st.reason)}</p>
-        ${st.assumptions?.length ? `<h4>Antagelser</h4><ul>${st.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+      <div class="st-price"><b>${money(priceFrom(p.prices, c.effective))}</b><span class="muted xs">${esc(SIZE_NAMES[c.effective] || "")}</span></div>
+    </header>
+
+    ${c.split ? `<div class="warnbox">✂️ <b>${esc(settings.thresholds.split?.label || "Opdelingsregel")}:</b> ${esc(settings.thresholds.split?.note || "del storyen op før build")}.</div>` : ""}
+    ${c.unclear ? `<div class="warnbox">❓ Kravet er ikke helt afklaret – afklar det, før størrelsen låses.</div>` : ""}
+
+    ${st.bundle ? `<div class="bundlebox"><b>Samler ${(st.bundleItems || []).length} små opsætninger:</b><div class="chips">${(st.bundleItems || []).map((b) => `<span class="chip stdchip">${esc(b)}</span>`).join("")}</div></div>` : ""}
+
+    <div class="stdgap">
+      <div class="sg std"><h4>✓ Det klarer standard BC</h4>
+        <p>${esc(st.bcStandard) || '<span class="muted">–</span>'}</p>
+        ${st.standardFeatures?.length ? `<div class="chips">${st.standardFeatures.map((o) => `<span class="chip stdchip">${esc(o)}</span>`).join("")}</div>` : ""}
       </div>
-      <div>
-        <h4>Årsag til størrelse – 7 dimensioner</h4>
-        <table class="crit dimtab">
-          <tbody>${c.dims.map((d) => `<tr class="${d.level}">
-            <td class="dname"><b>${esc(d.name)}</b><div class="muted xs">${esc(d[d.level])}</div></td>
-            <td>${lvl(d.level)}</td>
-            <td>${d.evidence.length ? d.evidence.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("") : `<span class="muted xs">Ingen evidens</span>`}</td>
-          </tr>`).join("")}</tbody>
-          <tfoot><tr><td colspan="3"><b>Regel:</b> ${esc(c.rule)}</td></tr></tfoot>
-        </table>
-        ${c.info.length ? `<div class="xs mt">${c.info.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("")}</div>` : ""}
+      <div class="sg gap ${st.bcGap || st.objects?.length ? "" : "none"}"><h4>✎ Det skal udvikles</h4>
+        ${st.bcGap || st.objects?.length ? `<p>${esc(st.bcGap || "")}</p>${st.objects?.length ? `<div class="chips">${st.objects.map((o) => `<span class="chip">${esc(o)}</span>`).join("")}</div>` : ""}` : `<p class="muted">Intet – løses uden kode.</p>`}
       </div>
     </div>
-    <div class="taskbox">
-      <h4>Hvad skal laves – leveranceplan</h4>
+
+    <div class="why-line"><span class="muted">Hvorfor ${c.effective}?</span> ${esc(whyShort)}</div>
+
+    <details class="fold">
+      <summary>Acceptkriterier <span class="cnt">${(st.acceptanceCriteria || []).length}</span></summary>
+      <ul>${(st.acceptanceCriteria || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+      ${st.assumptions?.length ? `<h4>Antagelser</h4><ul>${st.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+    </details>
+
+    <details class="fold">
+      <summary>Leveranceplan <span class="cnt">${tasks.length} opgaver</span>
+        <span class="mini-mix">${Object.values(WHO).map((w) => { const n = tasks.filter((t) => whoOf(t.who) === w).length; return n ? `<span class="who ${w.cls}">${w.icon} ${n}</span>` : ""; }).join("")}</span></summary>
       ${tasksTable(st)}
-    </div>
-    <div class="row sfoot">
+    </details>
+
+    <details class="fold">
+      <summary>Beregning af størrelse <span class="cnt">${c.high} Høj · ${c.mid} Mellem</span></summary>
+      <p class="muted">${esc(st.reason || "")}</p>
+      <table class="crit dimtab">
+        <tbody>${c.dims.map((d) => `<tr class="${d.level}">
+          <td class="dname"><b>${esc(d.name)}</b><div class="muted xs">${esc(d[d.level])}</div></td>
+          <td>${lvl(d.level)}</td>
+          <td>${d.evidence.length ? d.evidence.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("") : `<span class="muted xs">–</span>`}</td>
+        </tr>`).join("")}</tbody>
+        <tfoot><tr><td colspan="3"><b>Regel:</b> ${esc(c.rule)}</td></tr></tfoot>
+      </table>
+      ${c.info.length ? `<div class="xs mt">${c.info.map((m) => `<div class="ev">${lvl(m.level)} <b>${esc(m.c.id)}</b> ${esc(m.c.name)}${m.note ? `<span class="muted"> – ${esc(m.note)}</span>` : ""}</div>`).join("")}</div>` : ""}
+    </details>
+
+    <footer class="row sfoot">
       <label class="inline">Størrelse
         <select data-override="${i}">
           <option value="">Automatisk (${c.size})</option>
           ${SIZES.map((k) => `<option ${st.sizeOverride === k ? "selected" : ""}>${k}</option>`).join("")}
         </select></label>
-      <button class="ghost sm danger" data-delstory="${i}">Fjern story</button>
-    </div>
-  </div>`;
+      <button class="ghost sm danger" data-delstory="${i}">Fjern</button>
+    </footer>
+  </article>`;
 }
 
 function bindResults(pid, s) {
