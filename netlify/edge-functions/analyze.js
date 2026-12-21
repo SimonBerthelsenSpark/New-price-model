@@ -34,7 +34,10 @@ async function handle(req) {
   const { system, user } = await req.json();
   if (!system || !user) return new Response("Mangler prompt", { status: 400 });
 
-  const provider = env("LLM_PROVIDER", "azure").toLowerCase();
+  // Vælg den udbyder, der faktisk har en nøgle. LLM_PROVIDER bruges kun, hvis dens nøgle findes.
+  const keys = { anthropic: env("ANTHROPIC_API_KEY"), azure: env("AZURE_OPENAI_API_KEY"), openai: env("OPENAI_API_KEY") };
+  let provider = env("LLM_PROVIDER", "anthropic").toLowerCase();
+  if (!keys[provider]) provider = ["anthropic", "azure", "openai"].find((p) => keys[p]) || provider;
   const maxTokens = Number(env("LLM_MAX_TOKENS", "16000"));
   const temp = env("LLM_TEMPERATURE");
   let url, headers, body, model, kind;
