@@ -188,14 +188,22 @@ SVAR UDELUKKENDE MED GYLDIG JSON (ingen markdown, ingen tekst udenom) i dette fo
 }`;
 }
 
-function parseJson(txt) {
+let jsonrepairFn = null;
+async function parseJson(txt) {
   let t = txt.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
-  const a = t.indexOf("{"), b = t.lastIndexOf("}");
-  if (a < 0 || b < 0) throw new Error("Svaret indeholdt ikke JSON");
-  return JSON.parse(t.slice(a, b + 1));
+  const a = t.indexOf("{");
+  if (a < 0) throw new Error("Svaret indeholdt ikke JSON");
+  t = t.slice(a);
+  const b = t.lastIndexOf("}");
+  try { return { data: JSON.parse(t.slice(0, b + 1)), repaired: false }; }
+  catch (first) {
+    if (!jsonrepairFn) jsonrepairFn = (await import("https://esm.sh/jsonrepair@3.8.0")).jsonrepair;
+    try { return { data: JSON.parse(jsonrepairFn(t)), repaired: true }; }
+    catch { throw new Error(`Ugyldigt JSON fra AI'en (${first.message})`); }
+  }
 }
 
-async function runAnalysis(system, userText, onProgress) {
+async function runAnalysis(system, userText, { onStart, onProgress } = {}) {
   const token = await user.getIdToken();
   const res = await fetch("/api/analyze", {
     method: "POST",
@@ -203,6 +211,8 @@ async function runAnalysis(system, userText, onProgress) {
     body: JSON.stringify({ system, user: userText }),
   });
   if (!res.ok || !res.body) throw new Error(`Analyse fejlede (${res.status}): ${await res.text()}`);
+  const model = res.headers.get("x-llm-model") || "";
+  onStart?.(model);
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let out = "";
@@ -212,9 +222,67 @@ async function runAnalysis(system, userText, onProgress) {
     out += dec.decode(value, { stream: true });
     onProgress?.(out);
   }
+  let truncated = false;
+  if (out.includes("\n[[TRUNCATED]]")) { truncated = true; out = out.replace("\n[[TRUNCATED]]", ""); }
   const errIdx = out.indexOf("\n[[ERROR]]");
-  if (errIdx >= 0) throw new Error(out.slice(errIdx + 10));
-  return { raw: out, model: res.headers.get("x-llm-model") || "" };
+  if (errIdx >= 0) { const e = new Error(out.slice(errIdx + 10)); e.raw = out; throw e; }
+  return { raw: out, model, truncated };
+}
+
+// Live-status: læser den streamede JSON og viser, hvad AI'en arbejder på
+const FIELD_DA = {
+  summary: "Skriver opsummering af afsnittet",
+  title: "Navngiver story", asA: "Formulerer user story", iWant: "Formulerer user story", soThat: "Formulerer user story",
+  acceptanceCriteria: "Skriver acceptkriterier", bcFit: "Vurderer fit/gap mod standard BC", bcStandard: "Beskriver hvad standard BC dækker",
+  objects: "Finder berørte BC-objekter", criteria: "Vurderer BC-kriterier", id: "Vurderer BC-kriterier", level: "Vurderer BC-kriterier", note: "Begrunder kriterie",
+  reason: "Begrunder omfanget", assumptions: "Noterer antagelser", openQuestions: "Samler åbne spørgsmål til kunden",
+};
+function readStream(out) {
+  const unq = (x) => { try { return JSON.parse(`"${x}"`); } catch { return x; } };
+  const storiesAt = out.search(/"stories"\s*:/);
+  const titles = [...out.matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => unq(m[1]));
+  const keys = [...out.matchAll(/"(\w+)"\s*:/g)];
+  const last = keys.at(-1)?.[1];
+  const sumM = out.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)("?)/);
+  const lastStoryStart = Math.max(0, out.lastIndexOf('"title"'));
+  const critInCurrent = (out.slice(lastStoryStart).match(/"level"\s*:\s*"(LOW|MID|HIGH)"/g) || []).length;
+  return {
+    summary: sumM ? unq(sumM[1]) : "", summaryDone: !!sumM?.[2],
+    inStories: storiesAt >= 0, titles, last, activity: FIELD_DA[last] || "Arbejder…",
+    critInCurrent, questions: /"openQuestions"\s*:/.test(out), chars: out.length,
+  };
+}
+function renderProgress(el, st) {
+  const sec = Math.round((Date.now() - st.t0) / 1000);
+  const step = (state, label, sub = "") => `<li class="ps ${state}"><span class="pi">${state === "done" ? "✓" : state === "run" ? '<span class="spin"></span>' : state === "err" ? "!" : "·"}</span><div><b>${label}</b>${sub ? `<div class="psub">${sub}</div>` : ""}</div></li>`;
+  const r = st.read;
+  const phase = st.phase; // prompt | wait | stream | post | error
+  const items = [];
+  items.push(step("done", "Afsnit gemt", esc(st.title)));
+  items.push(step("done", "Prompt bygget", `Metaprompt + projektets opdrag + ${settings.dimensions.length} dimensioner + ${settings.criteria.filter((c) => c.active !== false).length} BC-kriterier · ${st.promptChars.toLocaleString("da-DK")} tegn`));
+  items.push(step(phase === "prompt" ? "run" : "done", "Sendt til AI", st.model ? esc(st.model) : "forbinder…"));
+  if (phase !== "prompt") {
+    const reading = phase === "wait" || (phase === "stream" && !r?.summary);
+    items.push(step(reading ? "run" : "done", "Læser afsnittet og BC-konteksten", reading ? "Venter på første svar…" : ""));
+  }
+  if (r?.summary) items.push(step(r.summaryDone ? "done" : "run", "Opsummering", `<i>${esc(r.summary.slice(0, 260))}${r.summary.length > 260 ? "…" : ""}</i>`));
+  if (r?.inStories) {
+    const n = r.titles.length;
+    const storyItems = r.titles.map((t, i) => {
+      const current = i === n - 1 && phase === "stream" && !r.questions;
+      return `<li class="${current ? "run" : "done"}"><span class="pi">${current ? '<span class="spin"></span>' : "✓"}</span><b>US${String(i + 1).padStart(2, "0")}</b> ${esc(t)}${current ? `<div class="psub">${esc(r.activity)}${r.critInCurrent ? ` · ${r.critInCurrent} kriterier vurderet` : ""}</div>` : ""}</li>`;
+    }).join("");
+    items.push(step(r.questions || phase !== "stream" ? "done" : "run", `Nedbryder i user stories <span class="pcount">${n}</span>`, `<ul class="pstories">${storyItems || "<li class='run'><span class='pi'><span class='spin'></span></span>Finder første story…</li>"}</ul>`));
+  }
+  if (r?.questions) items.push(step(phase === "stream" ? "run" : "done", "Samler åbne spørgsmål til kunden"));
+  if (phase === "post" || phase === "done") {
+    items.push(step(phase === "post" ? "run" : "done", "Beregner størrelser og priser", `7 dimensioner pr. story → tier-matrix → projektets priser`));
+  }
+  if (phase === "error") items.push(step("err", "Fejl", esc(st.error)));
+  el.innerHTML = `
+    <div class="ph"><b>${phase === "error" ? "Analysen fejlede" : phase === "done" ? "Færdig" : "AI arbejder"}</b><span class="muted xs">${sec} s · ${(r?.chars || 0).toLocaleString("da-DK")} tegn modtaget</span></div>
+    <ol class="psteps">${items.join("")}</ol>
+    ${phase === "error" && st.raw ? `<details class="sub"><summary>Vis rå svar fra AI'en (${st.raw.length.toLocaleString("da-DK")} tegn)</summary><pre class="prompt">${esc(st.raw)}</pre></details>` : ""}`;
 }
 
 // ---------- PDF ----------
@@ -487,25 +555,39 @@ async function viewSection(pid, sid) {
     if (text.length < 40) return toast("Indsæt eller upload en tekst først", "err");
     if (s.result && !confirm("Erstat den eksisterende nedbrydning (inkl. manuelle størrelser)?")) return;
     const btn = $("#analyze"); btn.disabled = true;
-    const prog = $("#progress"); prog.classList.remove("hidden");
-    prog.innerHTML = `<div class="spin"></div><span>Sender til AI…</span>`;
+    const prog = $("#progress"); prog.classList.remove("hidden"); prog.classList.add("live");
+    const st = { t0: Date.now(), phase: "prompt", title: val("#stitle").trim() || "Uden titel", promptChars: 0, model: "", read: null };
+    const tick = setInterval(() => renderProgress(prog, st), 1000);
+    renderProgress(prog, st);
+    let lastDraw = 0;
     try {
       await saveSection();
+      st.title = s.title;
       const system = buildSystemPrompt(p);
-      const t0 = Date.now();
-      const { raw, model } = await runAnalysis(system, `AFSNIT: ${s.title}\n\n${text}`, (out) => {
-        const n = (out.match(/"title"\s*:/g) || []).length;
-        prog.innerHTML = `<div class="spin"></div><span>Analyserer… ${Math.round((Date.now() - t0) / 1000)} s · ${out.length.toLocaleString("da-DK")} tegn modtaget · ${n} stories indtil nu</span>`;
+      const userText = `AFSNIT: ${s.title}\n\n${text}`;
+      st.promptChars = system.length + userText.length;
+      renderProgress(prog, st);
+      const { raw, model, truncated } = await runAnalysis(system, userText, {
+        onStart: (m) => { st.model = m; st.phase = "wait"; renderProgress(prog, st); },
+        onProgress: (out) => {
+          st.phase = "stream"; st.raw = out;
+          if (Date.now() - lastDraw > 250) { st.read = readStream(out); renderProgress(prog, st); lastDraw = Date.now(); }
+        },
       });
-      const result = parseJson(raw);
-      result.stories = (result.stories || []).map((st, i) => ({ ...st, id: `US${String(i + 1).padStart(2, "0")}`, sizeOverride: "" }));
+      st.raw = raw; st.read = readStream(raw); st.phase = "post"; renderProgress(prog, st);
+      const { data: result, repaired } = await parseJson(raw);
+      result.stories = (result.stories || []).map((st2, i) => ({ ...st2, id: `US${String(i + 1).padStart(2, "0")}`, sizeOverride: "" }));
       s.result = result; s.model = model;
       await updateDoc(doc(db, "projects", pid, "sections", s.id), { result, model, analyzedAt: serverTimestamp(), updatedAt: serverTimestamp() });
       await updateProjectTotals();
-      toast(`${result.stories.length} user stories oprettet`);
-      viewSection(pid, s.id);
+      st.phase = "done"; renderProgress(prog, st);
+      clearInterval(tick);
+      toast(`${result.stories.length} user stories oprettet${repaired ? " (svaret blev repareret)" : ""}${truncated ? " – svaret blev afkortet, tjek sidste story" : ""}`, truncated ? "err" : "ok");
+      setTimeout(() => viewSection(pid, s.id), 900);
     } catch (err) {
-      prog.innerHTML = `<span class="err">${esc(err.message)}</span>`;
+      clearInterval(tick);
+      st.phase = "error"; st.error = err.message; st.raw = err.raw || st.raw;
+      renderProgress(prog, st);
     } finally { btn.disabled = false; }
   };
 

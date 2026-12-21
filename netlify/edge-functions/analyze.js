@@ -6,6 +6,38 @@ import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const env = (k, d = "") => Netlify.env.get(k) ?? d;
 
+// Fast skema for svaret – Claude tvinges til at udfylde det via tool use, så JSON altid er gyldig.
+const STR = { type: "string" };
+const STRS = { type: "array", items: STR };
+const SCHEMA = {
+  type: "object",
+  required: ["summary", "stories", "openQuestions"],
+  properties: {
+    summary: STR,
+    stories: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["title", "asA", "iWant", "soThat", "acceptanceCriteria", "bcFit", "bcStandard", "objects", "criteria", "reason", "assumptions"],
+        properties: {
+          title: STR, asA: STR, iWant: STR, soThat: STR,
+          acceptanceCriteria: STRS,
+          bcFit: { type: "string", enum: ["Standard", "Konfiguration", "Tilpasning", "Ny udvikling"] },
+          bcStandard: STR,
+          objects: STRS,
+          criteria: {
+            type: "array",
+            items: { type: "object", required: ["id", "level", "note"], properties: { id: STR, level: { type: "string", enum: ["LOW", "MID", "HIGH"] }, note: STR } },
+          },
+          reason: STR,
+          assumptions: STRS,
+        },
+      },
+    },
+    openQuestions: STRS,
+  },
+};
+
 export default async (req) => {
   try {
     return await handle(req);
@@ -38,7 +70,7 @@ async function handle(req) {
   const keys = { anthropic: env("ANTHROPIC_API_KEY"), azure: env("AZURE_OPENAI_API_KEY"), openai: env("OPENAI_API_KEY") };
   let provider = env("LLM_PROVIDER", "anthropic").toLowerCase();
   if (!keys[provider]) provider = ["anthropic", "azure", "openai"].find((p) => keys[p]) || provider;
-  const maxTokens = Number(env("LLM_MAX_TOKENS", "16000"));
+  const maxTokens = Number(env("LLM_MAX_TOKENS", "32000"));
   const temp = env("LLM_TEMPERATURE");
   let url, headers, body, model, kind;
 
@@ -47,7 +79,11 @@ async function handle(req) {
     model = env("ANTHROPIC_MODEL", "claude-sonnet-5-5");
     url = "https://api.anthropic.com/v1/messages";
     headers = { "x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01", "content-type": "application/json" };
-    body = { model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }], stream: true };
+    body = {
+      model, max_tokens: maxTokens, system, messages: [{ role: "user", content: user }], stream: true,
+      tools: [{ name: "submit_breakdown", description: "Returnér nedbrydningen af afsnittet i user stories.", input_schema: SCHEMA }],
+      tool_choice: { type: "tool", name: "submit_breakdown" },
+    };
     if (temp) body.temperature = Number(temp);
   } else {
     kind = "openai";
@@ -103,11 +139,14 @@ async function handle(req) {
         if (!data || data === "[DONE]") continue;
         let j; try { j = JSON.parse(data); } catch { continue; }
         if (kind === "anthropic") {
-          if (j.type === "content_block_delta" && j.delta?.text) ctrl.enqueue(enc.encode(j.delta.text));
+          if (j.type === "content_block_delta" && j.delta?.partial_json) ctrl.enqueue(enc.encode(j.delta.partial_json));
+          else if (j.type === "content_block_delta" && j.delta?.text) ctrl.enqueue(enc.encode(j.delta.text));
+          else if (j.type === "message_delta" && j.delta?.stop_reason === "max_tokens") ctrl.enqueue(enc.encode("\n[[TRUNCATED]]"));
           else if (j.type === "error") ctrl.enqueue(enc.encode(`\n[[ERROR]]${j.error?.message || "ukendt fejl"}`));
         } else {
           const t = j.choices?.[0]?.delta?.content;
           if (t) ctrl.enqueue(enc.encode(t));
+          if (j.choices?.[0]?.finish_reason === "length") ctrl.enqueue(enc.encode("\n[[TRUNCATED]]"));
           if (j.error) ctrl.enqueue(enc.encode(`\n[[ERROR]]${j.error.message || "ukendt fejl"}`));
         }
       }
