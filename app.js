@@ -1151,10 +1151,6 @@ function viewSetup() {
       <div class="cr-top">
         <input class="cr-id" data-f="criteria.${i}.id" value="${esc(c.id)}">
         <input class="cr-name plain strong" data-f="criteria.${i}.name" value="${esc(c.name)}" placeholder="Navn på kriterie">
-        <select class="cr-dim" data-f="criteria.${i}.dimension" data-rerender title="Flyt til dimension">
-          ${groups().map((g) => `<option value="${g.id}" ${c.dimension === g.id ? "selected" : ""}>${esc(g.id === "INFO" ? "Info" : g.name)}</option>`).join("")}
-        </select>
-        <label class="switch" title="Aktiv"><input type="checkbox" data-f="criteria.${i}.active" ${c.active !== false ? "checked" : ""}><span></span></label>
         <button class="icon" data-delc="${i}" title="Slet kriterie">Slet</button>
       </div>
       <div class="cr-levels">${LV3.map(([k, n]) => `
