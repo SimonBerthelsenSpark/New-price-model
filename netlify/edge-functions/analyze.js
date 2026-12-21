@@ -126,34 +126,62 @@ async function handle(req) {
     return new Response(`Fejl fra ${provider}: ${upstream.status} ${await upstream.text()}`, { status: 502 });
   }
 
-  // 3) Oversæt SSE-strømmen til ren tekst
+  // 3) Oversæt SSE-strømmen til ren tekst.
+  //    \u0002 = Claude tænker (ét tegn pr. tænke-bid), \u0003 = heartbeat. Klienten fjerner begge før parsing.
   const enc = new TextEncoder();
   const dec = new TextDecoder();
+  const THINK = enc.encode("\u0002"), BEAT = enc.encode("\u0003");
   let buf = "";
-  const stream = upstream.body.pipeThrough(new TransformStream({
-    transform(chunk, ctrl) {
-      buf += dec.decode(chunk, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop();
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-        let j; try { j = JSON.parse(data); } catch { continue; }
-        if (kind === "anthropic") {
-          if (j.type === "content_block_delta" && j.delta?.partial_json) ctrl.enqueue(enc.encode(j.delta.partial_json));
-          else if (j.type === "content_block_delta" && j.delta?.text) ctrl.enqueue(enc.encode(j.delta.text));
-          else if (j.type === "message_delta" && j.delta?.stop_reason === "max_tokens") ctrl.enqueue(enc.encode("\n[[TRUNCATED]]"));
-          else if (j.type === "error") ctrl.enqueue(enc.encode(`\n[[ERROR]]${j.error?.message || "ukendt fejl"}`));
-        } else {
-          const t = j.choices?.[0]?.delta?.content;
-          if (t) ctrl.enqueue(enc.encode(t));
-          if (j.choices?.[0]?.finish_reason === "length") ctrl.enqueue(enc.encode("\n[[TRUNCATED]]"));
-          if (j.error) ctrl.enqueue(enc.encode(`\n[[ERROR]]${j.error.message || "ukendt fejl"}`));
+  const handleLine = (line, push) => {
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    let j; try { j = JSON.parse(data); } catch { return; }
+    if (kind === "anthropic") {
+      const d = j.delta || {};
+      if (j.type === "content_block_delta" && d.partial_json) push(enc.encode(d.partial_json));
+      else if (j.type === "content_block_delta" && d.text) push(enc.encode(d.text));
+      else if (j.type === "content_block_delta" && (d.thinking || d.type === "thinking_delta" || d.type === "signature_delta")) push(THINK);
+      else if (j.type === "content_block_start" && j.content_block?.type?.includes("thinking")) push(THINK);
+      else if (j.type === "message_delta" && d.stop_reason === "max_tokens") push(enc.encode("\n[[TRUNCATED]]"));
+      else if (j.type === "error") push(enc.encode(`\n[[ERROR]]${j.error?.message || "ukendt fejl"}`));
+    } else {
+      const t = j.choices?.[0]?.delta?.content;
+      if (t) push(enc.encode(t));
+      else if (j.choices?.[0]?.delta?.reasoning_content) push(THINK);
+      if (j.choices?.[0]?.finish_reason === "length") push(enc.encode("\n[[TRUNCATED]]"));
+      if (j.error) push(enc.encode(`\n[[ERROR]]${j.error.message || "ukendt fejl"}`));
+    }
+  };
+
+  const reader = upstream.body.getReader();
+  let beat;
+  const stream = new ReadableStream({
+    start(ctrl) {
+      const push = (b) => { try { ctrl.enqueue(b); } catch { /* lukket */ } };
+      push(BEAT);
+      beat = setInterval(() => push(BEAT), 5000); // holder forbindelsen i live, mens modellen tænker
+      (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop();
+            for (const line of lines) handleLine(line, push);
+          }
+          if (buf) handleLine(buf, push);
+        } catch (e) {
+          push(enc.encode(`\n[[ERROR]]Forbindelsen til ${provider} blev afbrudt: ${e.message}`));
+        } finally {
+          clearInterval(beat);
+          try { ctrl.close(); } catch { /* allerede lukket */ }
         }
-      }
+      })();
     },
-  }));
+    cancel() { clearInterval(beat); reader.cancel().catch(() => {}); },
+  });
 
   return new Response(stream, {
     headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-llm-model": `${provider}:${model}` },

@@ -217,12 +217,17 @@ async function runAnalysis(system, userText, { onStart, onProgress } = {}) {
   onStart?.(model);
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let out = "";
+  let out = "", thinking = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    let r;
+    try { r = await reader.read(); }
+    catch (e) { const err = new Error(`Forbindelsen blev afbrudt efter ${out.length.toLocaleString("da-DK")} tegn (${e.message}). Prøv igen – er afsnittet meget langt, så del det op.`); err.raw = out; throw err; }
+    const { done, value } = r;
     if (done) break;
-    out += dec.decode(value, { stream: true });
-    onProgress?.(out);
+    const chunk = dec.decode(value, { stream: true });
+    thinking += (chunk.match(/\u0002/g) || []).length;
+    out += chunk.replace(/[\u0002\u0003]/g, "");
+    onProgress?.(out, thinking);
   }
   let truncated = false;
   if (out.includes("\n[[TRUNCATED]]")) { truncated = true; out = out.replace("\n[[TRUNCATED]]", ""); }
@@ -265,7 +270,7 @@ function renderProgress(el, st) {
   items.push(step(st.model ? "done" : phase === "error" ? "err" : "run", "Sendt til AI", st.model ? esc(st.model) : phase === "error" ? "AI-tjenesten afviste kaldet" : "forbinder…"));
   if (phase !== "prompt" && (st.model || phase !== "error")) {
     const reading = phase === "wait" || (phase === "stream" && !r?.summary);
-    items.push(step(reading ? "run" : "done", "Læser afsnittet og BC-konteksten", reading ? "Venter på første svar…" : ""));
+    items.push(step(reading ? "run" : "done", "Læser afsnittet og BC-konteksten", reading ? (st.thinking ? `Claude tænker over løsningen… (${st.thinking.toLocaleString("da-DK")} tanke-bidder)` : "Venter på første svar…") : st.thinking ? `Tænkte ${st.thinking.toLocaleString("da-DK")} bidder igennem` : ""));
   }
   if (r?.summary) items.push(step(r.summaryDone ? "done" : "run", "Opsummering", `<i>${esc(r.summary.slice(0, 260))}${r.summary.length > 260 ? "…" : ""}</i>`));
   if (r?.inStories) {
@@ -571,7 +576,9 @@ async function viewSection(pid, sid) {
       renderProgress(prog, st);
       const { raw, model, truncated } = await runAnalysis(system, userText, {
         onStart: (m) => { st.model = m; st.phase = "wait"; renderProgress(prog, st); },
-        onProgress: (out) => {
+        onProgress: (out, thinking) => {
+          st.thinking = thinking;
+          if (!out) return;
           st.phase = "stream"; st.raw = out;
           if (Date.now() - lastDraw > 250) { st.read = readStream(out); renderProgress(prog, st); lastDraw = Date.now(); }
         },
